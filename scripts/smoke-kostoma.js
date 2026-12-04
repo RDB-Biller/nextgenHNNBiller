@@ -11,6 +11,7 @@ const operatingMode = require('../src/services/operatingMode');
 const messagingAccount = require('../src/services/messagingAccount');
 const accounts = require('../src/services/patientAccounts');
 const k = require('../src/services/kostoma');
+const sp = require('../src/services/kostomaSponsor');
 const routes = express ? require('../src/routes/kostoma') : null;
 
 let a = 0;
@@ -110,6 +111,51 @@ const pushes = []; k._setPostImplForTests(async (url, body, headers) => { pushes
   o = await k.createOffer(efua, { shopId: shop.id, customerPhone: '0241220002', items: [{ name: 'Omo', category: 'soap_hygiene', qty: 1, price: 50, brand: 'Unilever' }] });
   await k.accept(kofi, o.id, { agree: true, auto: true }); await k.simulate(o.id, { action: 'approve' }); await k.simulate(o.id, { action: 'fund' }); await k.handover(efua, o.id); await k.simulate(o.id, { action: 'repay' });
   const rw = await k.rewardsOf(efua, shop.id); ok(rw.total === 2.5 + 0.5 && rw.entries.length === 2, 'rewards: 5% on the Unilever items plus 1% for on-time repayment');
+
+  // ---- health and pharmacy category
+  ok((await k.catalogue()).categories.health_pharmacy === 'Health and pharmacy', 'health and pharmacy is a category');
+
+  // ---- sponsored gift vouchers (NGO / brand funded)
+  e = await rej(sp.createOrg(ama, { name: 'Safe Start NGO', type: 'ngo' })); ok(e && e.status === 404, 'sponsorship is closed until switched on');
+  await k.setConfig({ programs: { sponsorship: { enabled: true } } });
+  const org = await sp.createOrg(ama, { name: 'Safe Start NGO', type: 'ngo', country: 'GH' }); ok(org.status === 'pending', 'sponsor starts pending');
+  e = await rej(sp.createCampaign(ama, org.id, { name: 'x', purpose: 'Nutrition for new mothers', faceValue: 50, quantity: 5 })); ok(e && e.status === 409, 'a pending sponsor cannot run campaigns');
+  await sp.approveOrg(org.id);
+  e = await rej(sp.createCampaign(kofi, org.id, { name: 'x', purpose: 'Nutrition', faceValue: 50, quantity: 5 })); ok(e && e.status === 404, 'only the owner manages a sponsor');
+  e = await rej(sp.createCampaign(ama, org.id, { name: 'Mums', purpose: 'Buy beer', faceValue: 50, quantity: 5 })); ok(e && /alcohol/.test(e.message), 'a campaign cannot be for alcohol');
+  const cmp = await sp.createCampaign(ama, org.id, { name: 'Mums', purpose: 'Nutrition for new mothers', faceValue: 50, quantity: 3, categories: ['food', 'health_pharmacy'] }); ok(cmp.status === 'awaiting_funds' && cmp.budget === 150 && /^KSC-/.test(cmp.fundingRef), 'campaign waits for the sponsor\'s payment, with a reference');
+  e = await rej(sp.issue(ama, cmp.id, { count: 1 })); ok(e && /Waiting for the sponsor/.test(e.message), 'no vouchers before funds are confirmed');
+  await sp.fundCampaign(cmp.id, { reference: 'bank-1' });
+  e = await rej(sp.issue(ama, cmp.id, { count: 5 })); ok(e && /Only 3/.test(e.message), 'cannot issue more than the campaign has');
+  const bat = await sp.issue(ama, cmp.id, { phones: '0241220002', count: 0 }); ok(bat.issued === 1 && /gift voucher worth GHS 50/.test(lastTo('+233241220002').message), 'a voucher is texted to the holder');
+  const bearer = await sp.issue(ama, cmp.id, { count: 2 }); ok(bearer.issued === 2 && bearer.vouchers.every((x) => x.bearer && /^KSV-/.test(x.code)), 'bearer codes are returned to the sponsor');
+  e = await rej(sp.issue(ama, cmp.id, { count: 1 })); ok(e && /Only 0/.test(e.message), 'campaign is fully issued');
+  const gifts = await sp.myGifts(kofi); ok(gifts.length === 1 && gifts[0].purpose === 'Nutrition for new mothers', 'the holder sees the gift voucher');
+  const gcode = /Code (KSV-[A-Z0-9]{4}-[A-Z0-9]{4})/.exec(lastTo('+233241220002').message)[1];
+  // claim at the shop
+  e = await rej(sp.lookup(efua, shop.id, 'KSV-AAAA-AAAA')); ok(e && e.status === 404, 'a wrong code is not found');
+  const lk = await sp.lookup(efua, shop.id, gcode.toLowerCase()); ok(lk.needsHolderCode && lk.categories.length === 2 && lk.faceValue === 50, 'shop looks up a code and sees what it covers (any case)');
+  e = await rej(sp.redeem(efua, shop.id, { code: gcode, items: [{ name: 'Omo', category: 'soap_hygiene', qty: 1, price: 20 }] })); ok(e && /covers Food and drinks/.test(e.message), 'goods outside the campaign categories are refused');
+  e = await rej(sp.redeem(efua, shop.id, { code: gcode, items: [{ name: 'Milk powder', category: 'food', qty: 1, price: 80 }] })); ok(e && /more than the voucher/.test(e.message), 'goods above the voucher value are refused');
+  let rq = await sp.redeem(efua, shop.id, { code: gcode, items: [{ name: 'Milk powder', category: 'food', qty: 1, price: 35 }, { name: 'Vitamins', category: 'health_pharmacy', qty: 1, price: 10 }] }); ok(rq.needsHolderCode && rq.total === 45, 'holder-bound voucher asks for the holder\'s one-time code');
+  const otp = codeIn(lastTo('+233241220002').message);
+  e = await rej(sp.redeem(efua, shop.id, { code: gcode, otp: '000000' })); ok(e && e.status === 422, 'wrong holder code refused');
+  const done = await sp.redeem(efua, shop.id, { code: gcode, otp }); ok(done.ok && done.amount === 45 && done.sponsor === 'Safe Start NGO', 'holder code completes the claim');
+  e = await rej(sp.redeem(efua, shop.id, { code: gcode, items: [{ name: 'Rice', category: 'food', qty: 1, price: 10 }] })); ok(e && /already been used/.test(e.message), 'a voucher works only once');
+  let adm = await sp.adminList(); const pend = adm.settlements.find((x) => x.status === 'pending'); ok(pend && pend.amount === 45, 'a settlement is owed to the shop');
+  await sp.paySettlement(pend.id); ok((await sp.shopClaims(efua, shop.id)).claims[0].status === 'paid', 'operator marks the shop paid');
+  const bc = bearer.vouchers[0].code; rq = await sp.redeem(efua, shop.id, { code: bc, items: [{ name: 'Rice', category: 'food', qty: 1, price: 30 }] }); ok(rq.ok, 'a bearer code redeems with no holder code');
+  const voidV = await sp.voidVoucher(ama, bearer.vouchers[1].id); ok(voidV.status === 'void', 'sponsor can cancel an unused voucher');
+  e = await rej(sp.lookup(efua, shop.id, bearer.vouchers[1].code)); ok(e && /cancelled/.test(e.message), 'a cancelled voucher cannot be used');
+  const re = await sp.issue(ama, cmp.id, { count: 1 }); ok(re.issued === 1, 'a cancelled voucher frees its place');
+  const brandOrg = await sp.createOrg(kofi, { name: 'Sunshine Foods', type: 'brand', brand: 'Sunshine', country: 'GH' }); await sp.approveOrg(brandOrg.id);
+  const bcmp = await sp.createCampaign(kofi, brandOrg.id, { name: 'Try Sunshine', purpose: 'Try our new oil', faceValue: 20, quantity: 2 }); await sp.fundCampaign(bcmp.id);
+  const bb = await sp.issue(kofi, bcmp.id, { count: 1 });
+  e = await rej(sp.redeem(efua, shop.id, { code: bb.vouchers[0].code, items: [{ name: 'Oil', category: 'cooking', qty: 1, price: 15, brand: 'Other' }] })); ok(e && /Sunshine products only/.test(e.message), 'a brand voucher only buys that brand');
+  rq = await sp.redeem(efua, shop.id, { code: bb.vouchers[0].code, items: [{ name: 'Sunshine oil', category: 'cooking', qty: 1, price: 15, brand: 'Sunshine' }] }); ok(rq.ok, 'brand voucher redeems on that brand');
+  const cmp2 = await sp.createCampaign(ama, org.id, { name: 'Short', purpose: 'Test expiry', faceValue: 10, quantity: 1, validDays: 1 }); await sp.fundCampaign(cmp2.id); const ex = await sp.issue(ama, cmp2.id, { count: 1 });
+  const gv = await store.settings.get(`kostoma:spn:gv:${ex.vouchers[0].id}`); gv.expiresAt = new Date(Date.now() - 1000).toISOString(); await store.settings.set(`kostoma:spn:gv:${ex.vouchers[0].id}`, gv);
+  e = await rej(sp.lookup(efua, shop.id, ex.vouchers[0].code)); ok(e && e.status === 410, 'an expired voucher is refused'); ok((await sp.sweep()).expired === 1, 'sweep expires old vouchers');
 
   // ---- HTTP surface
   if (express) {

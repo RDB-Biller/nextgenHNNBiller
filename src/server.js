@@ -36,6 +36,7 @@ const creditHooks = require('./routes/creditHooks');
 const erheatRoutes = require('./routes/erheat');
 const kostomaRoutes = require('./routes/kostoma');
 const kostoma = require('./services/kostoma');
+const kostomaSponsor = require('./services/kostomaSponsor');
 const partnerRoutes = require('./routes/partners');
 const patientAuthAdmin = require('./routes/patientAuthAdmin');
 const erheat = require('./services/erheat');
@@ -220,6 +221,7 @@ if (require.main === module) {
       patientAccounts.runAppointmentReminders().catch((e) => console.error('[patient-accounts] appointment reminders failed:', e));
       erheat.sweep().catch((e) => console.error('[erheat] sweep failed:', e));
       kostoma.sweep().catch((e) => console.error('[kostoma] sweep failed:', e));
+      kostomaSponsor.sweep().catch((e) => console.error('[kostoma] sponsor sweep failed:', e));
       outreach.runDue({ dryRun: false }).catch((e) => console.error('[outreach] sweep failed:', e));
     };
     setTimeout(runSweeps, 60 * 1000);       // first pass shortly after startup, not a full interval away

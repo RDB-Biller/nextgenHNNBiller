@@ -2,6 +2,7 @@
 
 const express = require('express');
 const kostoma = require('../services/kostoma');
+const sponsor = require('../services/kostomaSponsor');
 const accounts = require('../services/patientAccounts');
 const { limiter } = require('../middleware/rateLimit');
 
@@ -45,6 +46,20 @@ api.get('/offers/:id', authed(async (req, res, a) => res.json({ result: await ko
 api.post('/offers/:id/cancel', authed(async (req, res, a) => res.json({ result: await kostoma.cancelOffer(a, req.params.id) })));
 api.post('/offers/:id/handover', limiter(20, 60000), authed(async (req, res, a) => res.json({ result: await kostoma.handover(a, req.params.id) })));
 
+// sponsored gift vouchers (NGOs and brands fund them; people claim goods at shops)
+api.get('/gifts', authed(async (_q, res, a) => res.json({ result: await sponsor.myGifts(a) })));
+api.get('/sponsors', authed(async (_q, res, a) => res.json({ result: await sponsor.myOrgs(a) })));
+api.post('/sponsors', limiter(10, 60000), authed(async (req, res, a) => res.status(201).json({ result: await sponsor.createOrg(a, req.body || {}) })));
+api.get('/sponsors/:id/campaigns', authed(async (req, res, a) => res.json({ result: await sponsor.myCampaigns(a, req.params.id) })));
+api.post('/sponsors/:id/campaigns', limiter(20, 60000), authed(async (req, res, a) => res.status(201).json({ result: await sponsor.createCampaign(a, req.params.id, req.body || {}) })));
+api.post('/campaigns/:id/close', authed(async (req, res, a) => res.json({ result: await sponsor.closeCampaign(a, req.params.id) })));
+api.post('/campaigns/:id/issue', limiter(20, 60000), authed(async (req, res, a) => res.status(201).json({ result: await sponsor.issue(a, req.params.id, req.body || {}) })));
+api.get('/campaigns/:id/vouchers', authed(async (req, res, a) => res.json({ result: await sponsor.campaignVouchers(a, req.params.id) })));
+api.post('/gifts/:id/void', authed(async (req, res, a) => res.json({ result: await sponsor.voidVoucher(a, req.params.id) })));
+api.post('/shops/:id/gift/lookup', limiter(30, 60000), authed(async (req, res, a) => res.json({ result: await sponsor.lookup(a, req.params.id, (req.body || {}).code) })));
+api.post('/shops/:id/gift/redeem', limiter(30, 60000), authed(async (req, res, a) => res.json({ result: await sponsor.redeem(a, req.params.id, req.body || {}) })));
+api.get('/shops/:id/gift/claims', authed(async (req, res, a) => res.json({ result: await sponsor.shopClaims(a, req.params.id) })));
+
 // ---- lender hooks: the secret in the path is the credential
 const hooks = express.Router();
 hooks.use(express.json({ limit: '100kb' }));
@@ -66,4 +81,8 @@ admin.get('/vouchers/:id', wrap(async (req, res) => res.json(await kostoma.admin
 admin.post('/vouchers/:id/simulate', wrap(async (req, res) => res.json(await kostoma.simulate(req.params.id, req.body || {}))));
 admin.get('/shops', wrap(async (_q, res) => res.json(await kostoma.adminShops())));
 admin.post('/shops/:id/approve', wrap(async (req, res) => res.json({ result: await kostoma.approveShop(req.params.id, req.body || {}) })));
+admin.get('/sponsors', wrap(async (_q, res) => res.json(await sponsor.adminList())));
+admin.post('/sponsors/:id/approve', wrap(async (req, res) => res.json({ result: await sponsor.approveOrg(req.params.id, req.body || {}) })));
+admin.post('/campaigns/:id/fund', wrap(async (req, res) => res.json({ result: await sponsor.fundCampaign(req.params.id, req.body || {}) })));
+admin.post('/settlements/:id/pay', wrap(async (req, res) => res.json({ result: await sponsor.paySettlement(req.params.id, req.body || {}) })));
 module.exports = { api, hooks, admin };

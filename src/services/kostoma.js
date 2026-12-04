@@ -34,7 +34,7 @@ const outreach = require('./outreach');
 const KEY_CFG = 'kostoma:cfg'; const KEY_SECRET = 'kostoma:secret';
 const SHOP = 'kostoma:shop:'; const VCH = 'kostoma:vch:'; const NO = 'kostoma:no:'; const CASH = 'kostoma:cash:'; const REW = 'kostoma:rew:'; const REP = 'kostoma:rep:';
 const TEXT_VERSION = 'v1';
-const CATEGORIES = { food: 'Food and drinks', soap_hygiene: 'Soap and hygiene', cooking: 'Cooking essentials', baby_care: 'Baby care', school: 'School supplies', household: 'Household goods' };
+const CATEGORIES = { food: 'Food and drinks', soap_hygiene: 'Soap and hygiene', cooking: 'Cooking essentials', baby_care: 'Baby care', school: 'School supplies', household: 'Household goods', health_pharmacy: 'Health and pharmacy' };
 const BLOCKED = /\b(alcohol|beer|wine|spirit|spirits|liquor|whisky|vodka|gin|tobacco|cigarette|cigarettes|gambl\w*|bet|betting|lotto|airtime|cash)\b/i;
 const TERMINAL = ['declined', 'cancelled', 'expired', 'reversed', 'closed', 'defaulted'];
 
@@ -60,12 +60,12 @@ const DEFAULTS = () => ({
     NG: { currency: 'NGN', min: 500, ladder: { new: 10000, trusted: 30000, preferred: 100000 }, termination: 'semi', autoAllowed: false },
   },
   lender: { name: 'ConfirmU', pushUrl: '' },
-  programs: { cashout: { enabled: false, dailyLimit: 2000, feePct: 0 }, rewards: { enabled: false, list: [] } },
+  programs: { cashout: { enabled: false, dailyLimit: 2000, feePct: 0 }, rewards: { enabled: false, list: [] }, sponsorship: { enabled: false, maxPerBatch: 200, maxVouchersPerCampaign: 1000, ttlDays: 60 } },
 });
 async function getConfig() {
   const s = (await store.settings.get(KEY_CFG)) || {}; const d = DEFAULTS(); const countries = {};
   for (const k of Object.keys(d.countries)) countries[k] = { ...d.countries[k], ...((s.countries || {})[k] || {}), ladder: { ...d.countries[k].ladder, ...(((s.countries || {})[k] || {}).ladder || {}) } };
-  return { ...d, ...s, countries, lender: { ...d.lender, ...(s.lender || {}) }, programs: { cashout: { ...d.programs.cashout, ...((s.programs || {}).cashout || {}) }, rewards: { ...d.programs.rewards, ...((s.programs || {}).rewards || {}) } } };
+  return { ...d, ...s, countries, lender: { ...d.lender, ...(s.lender || {}) }, programs: { cashout: { ...d.programs.cashout, ...((s.programs || {}).cashout || {}) }, rewards: { ...d.programs.rewards, ...((s.programs || {}).rewards || {}) }, sponsorship: { ...d.programs.sponsorship, ...((s.programs || {}).sponsorship || {}) } } };
 }
 async function setConfig(p = {}) {
   const next = await getConfig();
@@ -83,6 +83,10 @@ async function setConfig(p = {}) {
   }
   if (p.lender) { if (p.lender.name !== undefined) next.lender.name = String(p.lender.name).slice(0, 60); if (p.lender.pushUrl !== undefined) { const u = String(p.lender.pushUrl).trim(); if (u && !/^https:\/\/[^\s]+$/i.test(u)) throw err(422, 'pushUrl must be https'); next.lender.pushUrl = u; } }
   if (p.programs && p.programs.cashout) { const c = p.programs.cashout; const t = next.programs.cashout; if (c.enabled !== undefined) t.enabled = !!c.enabled; if (c.dailyLimit !== undefined) { const n = Number(c.dailyLimit); if (!(n > 0)) throw err(422, 'dailyLimit must be above zero'); t.dailyLimit = n; } if (c.feePct !== undefined) { const n = Number(c.feePct); if (!(n >= 0 && n <= 5)) throw err(422, 'feePct must be between 0 and 5'); t.feePct = n; } }
+  if (p.programs && p.programs.sponsorship) {
+    const c = p.programs.sponsorship; const t = next.programs.sponsorship; if (c.enabled !== undefined) t.enabled = !!c.enabled;
+    for (const [k, lo, hi] of [['maxPerBatch', 1, 1000], ['maxVouchersPerCampaign', 1, 10000], ['ttlDays', 1, 365]]) if (c[k] !== undefined) { const v = Number(c[k]); if (!(v >= lo && v <= hi)) throw err(422, `sponsorship ${k} must be between ${lo} and ${hi}`); t[k] = Math.round(v); }
+  }
   if (p.programs && p.programs.rewards) {
     const r = p.programs.rewards; const t = next.programs.rewards; if (r.enabled !== undefined) t.enabled = !!r.enabled;
     if (r.list !== undefined) {
@@ -122,7 +126,7 @@ async function catalogue(phone) {
   const cfg = await getConfig(); const out = { enabled: cfg.enabled, categories: CATEGORIES, tenorDays: cfg.tenorDays, countries: {} };
   const vs = phone ? await vouchersOfCustomer(phone) : [];
   for (const [cc, c] of Object.entries(cfg.countries)) out.countries[cc] = { currency: c.currency, min: c.min, ladder: c.ladder, termination: c.termination, passport: phone ? passportOf(vs, cc, cfg) : null };
-  out.programs = { cashout: cfg.programs.cashout.enabled, rewards: cfg.programs.rewards.enabled };
+  out.programs = { cashout: cfg.programs.cashout.enabled, rewards: cfg.programs.rewards.enabled, sponsorship: cfg.programs.sponsorship.enabled };
   return out;
 }
 
@@ -352,5 +356,5 @@ async function sweep() {
   return { expired, reversed };
 }
 
-module.exports = { CATEGORIES, getConfig, setConfig, rotateSecret, checkSecret, hookUrls, catalogue, createShop, myShops, setShopOptions, approveShop, createOffer, myVouchers, getMine, shopVouchers, getShopVoucher, cancelOffer, accept, declineOffer,
+module.exports = { _internal: { err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first }, CATEGORIES, getConfig, setConfig, rotateSecret, checkSecret, hookUrls, catalogue, createShop, myShops, setShopOptions, approveShop, createOffer, myVouchers, getMine, shopVouchers, getShopVoucher, cancelOffer, accept, declineOffer,
   recordDecision, recordFunded, recordRepayment, packetByNo, release, handover, dispute, rewardsOf, cashoutRequest, cashoutConfirm, listAll, adminGet, adminShops, simulate, sweep, _setPostImplForTests };

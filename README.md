@@ -1224,3 +1224,11 @@ Kostoma lets a small shop sell everyday goods on credit. The customer holds a vo
 - Optional per shop: cash-out point (`programs.cashout`). Optional program: rewards (`programs.rewards`), volume bonus per brand and on-time repayment bonus, set up like Product Lab products.
 - Limits in the default config are placeholders for the operator. `KOSTOMA_APP_URL` sets the front-end address used in texts.
 - Test: `npm run smoke:kostoma` (HTTP checks need `express` installed).
+
+### Sponsored gift vouchers (Kostoma)
+
+An NGO or a brand funds a campaign and issues electronic vouchers (a code texted to a phone, or bearer codes handed out). The holder claims goods at a Kostoma shop; the sponsor's money pays the shop. No loan is involved, and the Biller never holds the money.
+
+- Code: `src/services/kostomaSponsor.js`. App API under `/kostoma/api` (`/sponsors`, `/campaigns/:id/issue`, `/gifts`, `/shops/:id/gift/{lookup,redeem,claims}`); Master Control under `/api/platform/kostoma` (`/sponsors`, `/sponsors/:id/approve`, `/campaigns/:id/fund`, `/settlements/:id/pay`). Switch on with `programs.sponsorship.enabled`.
+- A campaign starts "awaiting funds" with a payment reference; the operator marks it funded when the sponsor's payment is confirmed. Vouchers are single use, only valid in the campaign's country, categories and brand, and can never be cashed out. A voucher texted to a phone also needs a one-time code sent to that phone.
+- Kostoma also has a "Health and pharmacy" category. Whether credit or sponsored vouchers may cover medicines is a legal decision for the operator.
