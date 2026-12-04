@@ -1,7 +1,7 @@
 'use strict';
-// Smoke test for Kosotoma (voucher credit through retail shops): shops, offers, limits, consent, lender hooks,
+// Smoke test for Kostoma (voucher credit through retail shops): shops, offers, limits, consent, lender hooks,
 // locked funds, semi and automated termination, reversal, repayment, optional cash-out and rewards, HTTP surface.
-//   node scripts/smoke-kosotoma.js
+//   node scripts/smoke-kostoma.js
 process.env.CREDENTIAL_ENCRYPTION_KEY = process.env.CREDENTIAL_ENCRYPTION_KEY || 'smoke-test-only-key-do-not-use-in-production';
 let express = null; try { express = require('express'); } catch (_e) { console.log('note: express not installed, HTTP checks will be skipped'); }
 const http = require('http');
@@ -10,8 +10,8 @@ const messaging = require('../src/services/messaging');
 const operatingMode = require('../src/services/operatingMode');
 const messagingAccount = require('../src/services/messagingAccount');
 const accounts = require('../src/services/patientAccounts');
-const k = require('../src/services/kosotoma');
-const routes = express ? require('../src/routes/kosotoma') : null;
+const k = require('../src/services/kostoma');
+const routes = express ? require('../src/routes/kostoma') : null;
 
 let a = 0;
 const ok = (cond, label) => { a++; if (!cond) { console.error(`FAIL #${a}: ${label}`); process.exitCode = 1; } else console.log(`ok  : ${label}`); };
@@ -51,13 +51,13 @@ const pushes = []; k._setPostImplForTests(async (url, body, headers) => { pushes
 
   // ---- semi-automated flow
   let o = await k.createOffer(efua, { shopId: shop.id, customerPhone: '0241220002', customerName: 'Kofi Test', ...basket() });
-  ok(o.amount === 100 && o.status === 'offered' && /offers you a Kosotoma voucher/.test(lastTo('+233241220002').message), 'offer totals the basket and texts the customer');
+  ok(o.amount === 100 && o.status === 'offered' && /offers you a Kostoma voucher/.test(lastTo('+233241220002').message), 'offer totals the basket and texts the customer');
   e = await rej(k.accept(ama, o.id, { agree: true })); ok(e && e.status === 404, 'another customer cannot accept it');
   e = await rej(k.accept(kofi, o.id, {})); ok(e && e.status === 422, 'consent is required');
   e = await rej(k.accept(kofi, o.id, { agree: true, auto: true })); ok(e && /not available/.test(e.message), 'automatic payment cannot be chosen while it is off');
   await k.setConfig({ lender: { pushUrl: 'https://lender.example/push' } });
   let v = await k.accept(kofi, o.id, { agree: true, ip: '1.2.3.4' }); ok(v.status === 'submitted' && v.termination === 'semi', 'accepted and sent to the lender, semi termination');
-  ok(pushes.length === 1 && /^sha256=/.test(pushes[0].headers['x-kosotoma-signature']) && pushes[0].body.packet.destination === 'locked to merchant wallet' && pushes[0].body.callbacks.funded.includes('/kosotoma-hooks/'), 'signed push carries the locked destination and callbacks');
+  ok(pushes.length === 1 && /^sha256=/.test(pushes[0].headers['x-kostoma-signature']) && pushes[0].body.packet.destination === 'locked to merchant wallet' && pushes[0].body.callbacks.funded.includes('/kostoma-hooks/'), 'signed push carries the locked destination and callbacks');
   const no = o.voucherNo;
   e = await rej(k.recordFunded({ applicationNo: no })); ok(e && e.status === 409, 'cannot be funded before approval');
   await k.recordDecision({ applicationNo: no, decision: 'approved', approvedAmount: 100 });
@@ -76,7 +76,7 @@ const pushes = []; k._setPostImplForTests(async (url, body, headers) => { pushes
   // ---- reversal when the customer never approves
   o = await k.createOffer(efua, { shopId: shop.id, customerPhone: '0241220002', items: [{ name: 'Soap', category: 'soap_hygiene', qty: 1, price: 20 }] });
   await k.accept(kofi, o.id, { agree: true }); await k.simulate(o.id, { action: 'approve' }); await k.simulate(o.id, { action: 'fund' });
-  const raw = await store.settings.get(`kosotoma:vch:${o.id}`); raw.release.byDate = new Date(Date.now() - 1000).toISOString(); await store.settings.set(`kosotoma:vch:${o.id}`, raw);
+  const raw = await store.settings.get(`kostoma:vch:${o.id}`); raw.release.byDate = new Date(Date.now() - 1000).toISOString(); await store.settings.set(`kostoma:vch:${o.id}`, raw);
   e = await rej(k.release(kofi, o.id, { code: '123456' })); ok(e && e.status === 410, 'approval after the window is refused');
   const sw = await k.sweep(); ok(sw.reversed === 1 && (await k.getMine(kofi, o.id)).status === 'reversed', 'sweep reverses a loan the customer never approved; the shop is not paid');
 
@@ -113,14 +113,14 @@ const pushes = []; k._setPostImplForTests(async (url, body, headers) => { pushes
 
   // ---- HTTP surface
   if (express) {
-  const app = express(); app.use('/kosotoma/api', routes.api); app.use('/kosotoma-hooks', routes.hooks);
+  const app = express(); app.use('/kostoma/api', routes.api); app.use('/kostoma-hooks', routes.hooks);
   const srv = http.createServer(app); await new Promise((r) => srv.listen(0, r)); const port = srv.address().port;
   const call = (method, path, body, headers = {}) => new Promise((resolve) => { const d = body ? JSON.stringify(body) : null; const rq = http.request({ port, method, path, headers: { 'content-type': 'application/json', ...(d ? { 'content-length': Buffer.byteLength(d) } : {}), ...headers } }, (res) => { let s = ''; res.on('data', (c) => { s += c; }); res.on('end', () => resolve({ status: res.statusCode, json: s ? JSON.parse(s) : null })); }); if (d) rq.write(d); rq.end(); });
-  let r = await call('GET', '/kosotoma/api/catalogue'); ok(r.status === 200 && r.json.result.categories.food, 'catalogue is public');
-  r = await call('GET', '/kosotoma/api/vouchers'); ok(r.status === 401 || r.status === 403, 'vouchers need a sign-in');
-  r = await call('POST', '/kosotoma-hooks/wrong/decision', {}); ok(r.status === 404, 'hooks refuse a wrong secret');
-  const hk = (await k.hookUrls('http://x')).decision.split('/kosotoma-hooks/')[1].split('/')[0];
-  r = await call('POST', `/kosotoma-hooks/${hk}/decision`, { applicationNo: 'KST-000000', decision: 'approved' }); ok(r.status === 404, 'hook with the right secret reaches the service');
+  let r = await call('GET', '/kostoma/api/catalogue'); ok(r.status === 200 && r.json.result.categories.food, 'catalogue is public');
+  r = await call('GET', '/kostoma/api/vouchers'); ok(r.status === 401 || r.status === 403, 'vouchers need a sign-in');
+  r = await call('POST', '/kostoma-hooks/wrong/decision', {}); ok(r.status === 404, 'hooks refuse a wrong secret');
+  const hk = (await k.hookUrls('http://x')).decision.split('/kostoma-hooks/')[1].split('/')[0];
+  r = await call('POST', `/kostoma-hooks/${hk}/decision`, { applicationNo: 'KST-000000', decision: 'approved' }); ok(r.status === 404, 'hook with the right secret reaches the service');
   srv.close(); }
   console.log(`\n${a} checks`); process.exit(process.exitCode || 0);
 })().catch((x) => { console.error(x); process.exit(1); });
