@@ -176,7 +176,7 @@ async function createOffer(account, b = {}) {
   if (existing.filter((v) => !TERMINAL.includes(v.status)).length >= cfg.maxOpenPerCustomer) throw err(409, 'This customer already has the most open vouchers allowed. They can take more once those are repaid.');
   let no = ''; for (let i = 0; i < 20; i++) { no = `KST-${crypto.randomInt(100000, 1000000)}`; if (!(await store.settings.get(NO + no))) break; }
   const v = { id: rid('kv'), voucherNo: no, status: 'offered', shop: { id: shop.id, name: shop.name, ownerPhone: shop.ownerPhone, wallet: { provider: shop.wallet.provider, number: shop.wallet.number, name: shop.wallet.name } }, country: shop.country, currency: c.currency,
-    customer: { phone, name: String(b.customerName || '').trim().slice(0, 60) }, items, amount, tenorDays: cfg.tenorDays, lender: cfg.lender.name, expiresAt: new Date(Date.now() + cfg.offerTtlHours * 3600000).toISOString(), repayments: [], history: [], createdAt: now() };
+    customer: { phone, name: String(b.customerName || '').trim().slice(0, 60) }, items, amount, tenorDays: cfg.tenorDays, lender: cfg.lender.name, autoOffered: !!(c.autoAllowed && c.termination === 'auto'), expiresAt: new Date(Date.now() + cfg.offerTtlHours * 3600000).toISOString(), repayments: [], history: [], createdAt: now() };
   addEvent(v, 'offered'); await saveV(v); await store.settings.set(NO + no, { id: v.id });
   const acct = await accounts.byPhone(phone);
   await sms(phone, `${shop.name} offers you a Kosotoma voucher ${no} for ${c.currency} ${amount.toFixed(2)}. ${acct ? 'Open the Kosotoma app to review and accept' : `Create your free account at ${appUrl()} to review and accept`}. Valid ${cfg.offerTtlHours} hours.`);
@@ -191,7 +191,7 @@ function shopNext(v) {
 }
 function customerView(v) {
   return { id: v.id, voucherNo: v.voucherNo, status: v.status, shop: v.shop.name, shopWallet: { provider: v.shop.wallet.provider, number: mask(v.shop.wallet.number), name: v.shop.wallet.name }, items: v.items, amount: v.amount, currency: v.currency, tenorDays: v.tenorDays, termination: v.termination || null,
-    consentText: v.status === 'offered' ? consentText(v, false) : (v.consent && v.consent.text) || null, autoText: v.status === 'offered' ? consentText(v, true) : null, expiresAt: v.expiresAt, locked: v.status === 'funded' ? { destination: v.shop.name, purpose: [...new Set(v.items.map((i) => CATEGORIES[i.category]))] } : null,
+    consentText: v.status === 'offered' ? consentText(v, false) : (v.consent && v.consent.text) || null, autoText: v.status === 'offered' && v.autoOffered ? consentText(v, true) : null, expiresAt: v.expiresAt, locked: v.status === 'funded' ? { destination: v.shop.name, purpose: [...new Set(v.items.map((i) => CATEGORIES[i.category]))] } : null,
     repayments: v.repayments, history: v.history, createdAt: v.createdAt, nextStep: customerNext(v) };
 }
 function customerNext(v) {
