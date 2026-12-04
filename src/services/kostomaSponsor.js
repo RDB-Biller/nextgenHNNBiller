@@ -33,7 +33,7 @@ const saveCmp = (c) => store.settings.set(CMP + c.id, c);
 const saveGv = (v) => store.settings.set(GV + v.id, v);
 const cmpView = (c) => ({ id: c.id, orgId: c.orgId, name: c.name, purpose: c.purpose, faceValue: c.faceValue, currency: c.currency, categories: c.categories, brand: c.brand, quantity: c.quantity, issued: c.issued, redeemed: c.redeemed, status: c.status, budget: round2(c.faceValue * c.quantity), fundingRef: c.fundingRef, funded: c.funded || null, expiresAt: c.expiresAt, createdAt: c.createdAt });
 function gvView(v, c, reveal) {
-  return { id: v.id, code: reveal ? fmtCode(v.code) : `KSV-${v.code.slice(0, 2)}••-••${v.code.slice(-2)}`, status: v.status, faceValue: v.faceValue, currency: v.currency, holder: v.phone ? mask(v.phone) : null, bearer: !v.phone, expiresAt: v.expiresAt, campaign: c ? c.name : '', purpose: c ? c.purpose : '', sponsor: v.sponsorName, categories: c ? c.categories : [], brand: c ? c.brand : '', redeemed: v.redeemed ? { at: v.redeemed.at, shop: v.redeemed.shopName, amount: v.redeemed.amount } : null, issuedAt: v.issuedAt };
+  return { id: v.id, code: reveal ? fmtCode(v.code) : `KSV-${v.code.slice(0, 2)}••-••${v.code.slice(-2)}`, status: v.status, faceValue: v.faceValue, currency: v.currency, holder: v.phone ? mask(v.phone) : null, bearer: !v.phone, expiresAt: v.expiresAt, campaign: c ? c.name : '', purpose: c ? c.purpose : '', sponsor: v.sponsorName, categories: c ? c.categories.map((x) => k.CATEGORIES[x] || x) : [], brand: c ? c.brand : '', redeemed: v.redeemed ? { at: v.redeemed.at, shop: v.redeemed.shopName, amount: v.redeemed.amount } : null, issuedAt: v.issuedAt };
 }
 
 // ---- sponsors (NGOs and brands)
