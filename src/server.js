@@ -34,6 +34,8 @@ const solutionsApiRoutes = require('./routes/solutionsApi');
 const creditPortalRoutes = require('./routes/creditPortal');
 const creditHooks = require('./routes/creditHooks');
 const erheatRoutes = require('./routes/erheat');
+const kosotomaRoutes = require('./routes/kosotoma');
+const kosotoma = require('./services/kosotoma');
 const partnerRoutes = require('./routes/partners');
 const patientAuthAdmin = require('./routes/patientAuthAdmin');
 const erheat = require('./services/erheat');
@@ -68,6 +70,7 @@ app.get('/app/links.json', (req, res) => {
   res.json({
     support: process.env.SUPPORT_EMAIL || 'ekforson@hnnworld.com',
     trimestersave: process.env.TRIMESTERSAVE_URL || '',
+    kosotoma: process.env.KOSOTOMA_APP_URL || 'https://kosotoma-app-production.up.railway.app',
     erheat: process.env.ERHEAT_APP_URL || 'https://erheat-app-production.up.railway.app',
   });
 });
@@ -117,6 +120,8 @@ app.use('/insurecredit-hooks', creditHooks.hooks);
 app.use('/erheat/api', erheatRoutes.api);
 app.use('/erheat', erheatRoutes.pages);
 app.use('/erheat-hooks', erheatRoutes.hooks);
+app.use('/kosotoma/api', kosotomaRoutes.api);
+app.use('/kosotoma-hooks', kosotomaRoutes.hooks);
 app.use('/partner-api', partnerRoutes.api);
 app.use('/report/api', reportPortalRoutes);
 app.use('/report', express.static(PUBLIC, { index: 'report.html' }));
@@ -147,6 +152,7 @@ app.use('/sms-hooks', smsHooksRoutes);
 app.use('/api/platform/i18n', authPlatform, platformI18n);
 app.use('/api/platform/outreach', authPlatform, outreachRoutes.admin);
 app.use('/api/platform/erheat', authPlatform, erheatRoutes.admin);
+app.use('/api/platform/kosotoma', authPlatform, kosotomaRoutes.admin);
 app.use('/admin-api', subAdminRoutes.api);
 app.use('/currency/api', currencyRoutes.api);
 app.use('/api/platform/currencies', authPlatform, currencyRoutes.admin);
@@ -213,6 +219,7 @@ if (require.main === module) {
       savingsPlans.runReminders().catch((e) => console.error('[savings] reminders failed:', e));
       patientAccounts.runAppointmentReminders().catch((e) => console.error('[patient-accounts] appointment reminders failed:', e));
       erheat.sweep().catch((e) => console.error('[erheat] sweep failed:', e));
+      kosotoma.sweep().catch((e) => console.error('[kosotoma] sweep failed:', e));
       outreach.runDue({ dryRun: false }).catch((e) => console.error('[outreach] sweep failed:', e));
     };
     setTimeout(runSweeps, 60 * 1000);       // first pass shortly after startup, not a full interval away

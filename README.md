@@ -1214,3 +1214,13 @@ Everything is billed, lent and repaid in **GHS**. Apps can show amounts in about
 ## No dead ends
 
 Every failure shows where to go next. `public/nextstep.js` (loaded on every page) raises a "What to do next" bar when a request fails after a person's action, and `NextStep.mount()` prints the same links in place on patient pages (savings, pay, claim, verify, report, InsureCredit). Unknown addresses and server errors return a friendly page for browsers, and JSON errors carry a `next` list and `help` address. Optional variables: `SUPPORT_EMAIL` (default ekforson@hnnworld.com), `TRIMESTERSAVE_URL` (adds "Start a savings plan" on the Savings page), `ERHEAT_APP_URL`.
+
+## Kosotoma (voucher credit through retail shops)
+
+Kosotoma lets a small shop sell everyday goods on credit. The customer holds a voucher; behind it is a real mobile-money loan paid by the lender into the **customer's** wallet and locked to that shop and those goods (predetermined destination of funds). The Biller never lends or holds funds.
+
+- Module: `src/services/kosotoma.js`, routes `src/routes/kosotoma.js`. App API `/kosotoma/api`, lender hooks `/kosotoma-hooks/<secret>/{decision,funded,repayment}`, Master Control `/api/platform/kosotoma` (config, vouchers, shops, simulate, secret rotate). Off until `enabled` is set.
+- Termination: semi-automated (customer's final approval with a one-time code) or automated (shop confirms hand-over). Automated needs the country's `autoAllowed` legal switch **and** the customer's agreement.
+- Optional per shop: cash-out point (`programs.cashout`). Optional program: rewards (`programs.rewards`), volume bonus per brand and on-time repayment bonus, set up like Product Lab products.
+- Limits in the default config are placeholders for the operator. `KOSOTOMA_APP_URL` sets the front-end address used in texts.
+- Test: `npm run smoke:kosotoma` (HTTP checks need `express` installed).
