@@ -1232,3 +1232,9 @@ An NGO or a brand funds a campaign and issues electronic vouchers (a code texted
 - Code: `src/services/kostomaSponsor.js`. App API under `/kostoma/api` (`/sponsors`, `/campaigns/:id/issue`, `/gifts`, `/shops/:id/gift/{lookup,redeem,claims}`); Master Control under `/api/platform/kostoma` (`/sponsors`, `/sponsors/:id/approve`, `/campaigns/:id/fund`, `/settlements/:id/pay`). Switch on with `programs.sponsorship.enabled`.
 - A campaign starts "awaiting funds" with a payment reference; the operator marks it funded when the sponsor's payment is confirmed. Vouchers are single use, only valid in the campaign's country, categories and brand, and can never be cashed out. A voucher texted to a phone also needs a one-time code sent to that phone.
 - Kostoma also has a "Health and pharmacy" category. Whether credit or sponsored vouchers may cover medicines is a legal decision for the operator.
+
+### Pharmacies across Kostoma and InsureCredit, and insurecredit.hnnworld.com
+
+- **Kostoma** covers non-prescription products and cosmetics. A pharmacy registers as a pharmacy shop (licence number required, checked at approval); only pharmacies can sell the "Non-prescription health products" category on a voucher, and cosmetics are open to any shop. Prescription medicines are refused with a pointer to InsureCredit (keyword guard; the licence and operator approval are the real control).
+- **InsureCredit** covers prescription and insured bills (a hospital, insurer or pharmacy bill with its micro medical report).
+- **insurecredit.hnnworld.com** is the same Biller service with a second domain. `GET /` on that host shows `public/insurecredit-home.html`; the applicant pages (`/c/<token>`, `/n/<token>`, `/credit/`) already work on any host. Set `INSURECREDIT_PUBLIC_URL=https://insurecredit.hnnworld.com` (after DNS and the certificate work) so texted links use that address. `INSURECREDIT_HOST` overrides the host the landing page answers to.

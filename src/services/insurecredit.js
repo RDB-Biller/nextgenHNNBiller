@@ -146,8 +146,10 @@ const paramsOf = (product) => product.config.params;
 // and every route is rate limited.
 const TOKEN_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
 function shortToken(n = 12) { let t = ''; for (let i = 0; i < n; i++) t += TOKEN_CHARS[crypto.randomInt(TOKEN_CHARS.length)]; return t; }
-const offerLink = (token) => `${base()}/c/${token}`;
-const noteLink = (token) => `${base()}/n/${token}`;
+// Texted links use insurecredit.hnnworld.com once INSURECREDIT_PUBLIC_URL is set (after its DNS works); otherwise the Biller's own address.
+const icBase = () => String(process.env.INSURECREDIT_PUBLIC_URL || base()).replace(/\/$/, '');
+const offerLink = (token) => `${icBase()}/c/${token}`;
+const noteLink = (token) => `${icBase()}/n/${token}`;
 
 async function newAppNo() {
   for (let i = 0; i < 20; i++) {

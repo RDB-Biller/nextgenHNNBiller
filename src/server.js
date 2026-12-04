@@ -63,6 +63,9 @@ const app = express();
 app.use(express.json({ limit: '4mb' })); // 4mb: price-list uploads (up to 20k rows) arrive as JSON
 const PUBLIC = path.join(__dirname, '..', 'public');
 
+// insurecredit.hnnworld.com: the same service, shown with its own front page. INSURECREDIT_PUBLIC_URL also makes texted links use that address.
+const IC_HOST = String(process.env.INSURECREDIT_HOST || ((() => { try { return new URL(process.env.INSURECREDIT_PUBLIC_URL || '').host; } catch (_e) { return ''; } })()) || 'insurecredit.hnnworld.com').toLowerCase();
+app.get('/', (req, res, next) => (String(req.get('host') || '').toLowerCase() === IC_HOST ? res.sendFile(path.join(PUBLIC, 'insurecredit-home.html')) : next()));
 app.get('/', (req, res) => res.redirect('/app/dashboard.html'));
 
 // Addresses the front-end pages need for their "what to do next" links (see public/nextstep.js). Public, no secrets.

@@ -34,7 +34,15 @@ const outreach = require('./outreach');
 const KEY_CFG = 'kostoma:cfg'; const KEY_SECRET = 'kostoma:secret';
 const SHOP = 'kostoma:shop:'; const VCH = 'kostoma:vch:'; const NO = 'kostoma:no:'; const CASH = 'kostoma:cash:'; const REW = 'kostoma:rew:'; const REP = 'kostoma:rep:';
 const TEXT_VERSION = 'v1';
-const CATEGORIES = { food: 'Food and drinks', soap_hygiene: 'Soap and hygiene', cooking: 'Cooking essentials', baby_care: 'Baby care', school: 'School supplies', household: 'Household goods', health_pharmacy: 'Health and pharmacy' };
+const CATEGORIES = { food: 'Food and drinks', soap_hygiene: 'Soap and hygiene', cooking: 'Cooking essentials', baby_care: 'Baby care', school: 'School supplies', household: 'Household goods', health_pharmacy: 'Non-prescription health products', cosmetics: 'Cosmetics and personal care' };
+const PHARMACY_ONLY = ['health_pharmacy'];
+// Prescription medicines are not sold on a Kostoma voucher: they go through InsureCredit with a clinician's bill. This is a keyword guard; the pharmacy's licence and the operator's approval are the real control.
+const RX = /\b(prescription|prescribed|rx|antibiotics?|amoxicillin|ciprofloxacin|insulin|opioids?|codeine|tramadol|morphine|diazepam|controlled drug)\b/i;
+const itemRule = (i, shop) => {
+  if (RX.test(i.name) || RX.test(i.brand || '')) return `${i.name}: prescription medicines are not sold on a Kostoma voucher. Ask for InsureCredit, which works with the clinician's bill.`;
+  if (PHARMACY_ONLY.includes(i.category) && shop.kind !== 'pharmacy') return `${i.name}: only a registered pharmacy can sell non-prescription health products on a voucher.`;
+  return null;
+};
 const BLOCKED = /\b(alcohol|beer|wine|spirit|spirits|liquor|whisky|vodka|gin|tobacco|cigarette|cigarettes|gambl\w*|bet|betting|lotto|airtime|cash)\b/i;
 const TERMINAL = ['declined', 'cancelled', 'expired', 'reversed', 'closed', 'defaulted'];
 
@@ -119,7 +127,7 @@ function passportOf(vs, cc, cfg) {
   return { level, ceiling: c.ladder[level], currency: c.currency, repaid, defaults, open: vs.filter((v) => !TERMINAL.includes(v.status)).length, next: level === 'new' ? 'Repay one voucher on time to reach Trusted and a higher limit.' : level === 'trusted' ? 'Repay three vouchers to reach Preferred.' : 'You are at the highest level.' };
 }
 const shopOwned = async (account, id) => { const s = await store.settings.get(SHOP + id); if (!s || s.ownerId !== String(account._id)) throw err(404, 'shop_not_found'); return s; };
-function shopView(s) { return { id: s.id, name: s.name, area: s.area, country: s.country, status: s.status, wallet: { provider: s.wallet.provider, number: mask(s.wallet.number), name: s.wallet.name }, cashout: s.cashout, stats: s.stats, createdAt: s.createdAt }; }
+function shopView(s) { return { id: s.id, kind: s.kind || 'store', licence: s.licence || '', name: s.name, area: s.area, country: s.country, status: s.status, wallet: { provider: s.wallet.provider, number: mask(s.wallet.number), name: s.wallet.name }, cashout: s.cashout, stats: s.stats, createdAt: s.createdAt }; }
 
 // ------------------------------------------------------------------ catalogue
 async function catalogue(phone) {
@@ -135,10 +143,11 @@ async function createShop(account, b = {}) {
   const cfg = await getConfig(); if (!cfg.enabled) throw err(404, 'Kostoma is not open yet.');
   const name = String(b.name || '').trim(); if (name.length < 2 || name.length > 60) throw err(422, 'Enter the shop name.');
   const country = String(b.country || 'GH').toUpperCase(); if (!cfg.countries[country]) throw err(422, 'Choose Ghana or Nigeria.');
+  const kind = b.kind === 'pharmacy' ? 'pharmacy' : 'store'; const licence = String(b.licence || '').trim().slice(0, 40); if (kind === 'pharmacy' && licence.length < 3) throw err(422, 'Enter your pharmacy licence or registration number.');
   const w = b.wallet || {}; const num = dial(w.number); if (!validPhone(num)) throw err(422, 'Enter the shop\'s mobile money number.');
   const wname = String(w.name || '').trim(); if (wname.length < 2) throw err(422, 'Enter the name registered on that wallet.');
   if ((await allOf(SHOP)).some((s) => s.ownerId === String(account._id) && s.name.toLowerCase() === name.toLowerCase())) throw err(409, 'You already registered a shop with that name.');
-  const s = { id: rid('shp'), ownerId: String(account._id), ownerPhone: account.phone || null, name, area: String(b.area || '').trim().slice(0, 80), country, wallet: { provider: String(w.provider || 'MoMo').slice(0, 20), number: num, name: wname },
+  const s = { id: rid('shp'), kind, licence, ownerId: String(account._id), ownerPhone: account.phone || null, name, area: String(b.area || '').trim().slice(0, 80), country, wallet: { provider: String(w.provider || 'MoMo').slice(0, 20), number: num, name: wname },
     status: cfg.shopApproval === 'auto' ? 'active' : 'pending', cashout: { enabled: false }, stats: { sales: 0, volume: 0, rewards: 0 }, createdAt: now() };
   await saveShop(s); return shopView(s);
 }
@@ -171,7 +180,7 @@ async function createOffer(account, b = {}) {
   if (!items.length || items.length > 15) throw err(422, 'List between 1 and 15 items.');
   for (const i of items) {
     if (!i.name) throw err(422, 'Every item needs a name.'); if (!CATEGORIES[i.category]) throw err(422, `Choose a category for ${i.name}.`);
-    if (!(i.price > 0)) throw err(422, `Enter the price of ${i.name}.`); if (BLOCKED.test(i.name) || BLOCKED.test(i.brand)) throw err(422, `${i.name}: vouchers cannot be used for alcohol, tobacco, betting, airtime or cash. Kostoma is for everyday needs.`);
+    if (!(i.price > 0)) throw err(422, `Enter the price of ${i.name}.`); { const m = itemRule(i, shop); if (m) throw err(422, m); } if (BLOCKED.test(i.name) || BLOCKED.test(i.brand)) throw err(422, `${i.name}: vouchers cannot be used for alcohol, tobacco, betting, airtime or cash. Kostoma is for everyday needs.`);
   }
   const amount = round2(items.reduce((a, i) => a + i.price * i.qty, 0)); const c = cfg.countries[shop.country];
   if (amount < c.min) throw err(422, `The smallest voucher is ${c.currency} ${c.min}.`);
@@ -356,5 +365,5 @@ async function sweep() {
   return { expired, reversed };
 }
 
-module.exports = { _internal: { err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first }, CATEGORIES, getConfig, setConfig, rotateSecret, checkSecret, hookUrls, catalogue, createShop, myShops, setShopOptions, approveShop, createOffer, myVouchers, getMine, shopVouchers, getShopVoucher, cancelOffer, accept, declineOffer,
+module.exports = { _internal: { itemRule, PHARMACY_ONLY, err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first }, CATEGORIES, getConfig, setConfig, rotateSecret, checkSecret, hookUrls, catalogue, createShop, myShops, setShopOptions, approveShop, createOffer, myVouchers, getMine, shopVouchers, getShopVoucher, cancelOffer, accept, declineOffer,
   recordDecision, recordFunded, recordRepayment, packetByNo, release, handover, dispute, rewardsOf, cashoutRequest, cashoutConfirm, listAll, adminGet, adminShops, simulate, sweep, _setPostImplForTests };

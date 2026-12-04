@@ -20,7 +20,7 @@ const k = require('./kostoma');
  *    (sandbox) or by the payment provider's callback.
  */
 const ORG = 'kostoma:spn:org:'; const CMP = 'kostoma:spn:cmp:'; const GV = 'kostoma:spn:gv:'; const CODE = 'kostoma:spn:code:'; const SET = 'kostoma:spn:set:';
-const { err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first } = k._internal;
+const { itemRule, err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first } = k._internal;
 const ALPHA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const pick = (n) => { let t = ''; for (let i = 0; i < n; i++) t += ALPHA[crypto.randomInt(ALPHA.length)]; return t; };
 const normCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^KSV/, '');
@@ -113,12 +113,13 @@ async function lookup(account, shopId, code) {
   const v = await byCode(code); const c = await usable(v, shop);
   return { code: fmtCode(v.code), sponsor: v.sponsorName, purpose: c.purpose, faceValue: v.faceValue, currency: v.currency, categories: c.categories.map((x) => ({ key: x, label: k.CATEGORIES[x] })), brand: c.brand, holder: v.phone ? mask(v.phone) : null, needsHolderCode: !!v.phone, expiresAt: v.expiresAt };
 }
-function checkItems(items, c, face) {
+function checkItems(items, c, face, shop) {
   const list = (Array.isArray(items) ? items : []).map((i) => ({ name: String(i.name || '').trim().slice(0, 60), category: String(i.category || ''), qty: Math.max(1, Math.round(Number(i.qty) || 1)), price: round2(i.price), brand: String(i.brand || '').trim().slice(0, 40) }));
   if (!list.length || list.length > 15) throw err(422, 'List between 1 and 15 items.');
   for (const i of list) {
     if (!i.name) throw err(422, 'Every item needs a name.'); if (!k.CATEGORIES[i.category]) throw err(422, `Choose a category for ${i.name}.`); if (!(i.price > 0)) throw err(422, `Enter the price of ${i.name}.`);
     if (BLOCKED.test(i.name) || BLOCKED.test(i.brand)) throw err(422, `${i.name}: vouchers cannot be used for alcohol, tobacco, betting, airtime or cash.`);
+    { const m = itemRule(i, shop); if (m) throw err(422, m); }
     if (c.categories.length && !c.categories.includes(i.category)) throw err(422, `${i.name}: this voucher covers ${c.categories.map((x) => k.CATEGORIES[x]).join(', ')} only.`);
     if (c.brand && i.brand.toLowerCase() !== c.brand.toLowerCase()) throw err(422, `${i.name}: this voucher is for ${c.brand} products only.`);
   }
@@ -136,9 +137,9 @@ async function complete(v, c, shop, list, total) {
 async function redeem(account, shopId, { code, items, otp } = {}) {
   await cfgOn(); const shop = await shopOwned(account, shopId); if (shop.status !== 'active') throw err(409, 'The shop must be approved first.');
   const v = await byCode(code); const c = await usable(v, shop);
-  if (!v.phone) { const { list, total } = checkItems(items, c, v.faceValue); return complete(v, c, shop, list, total); }
+  if (!v.phone) { const { list, total } = checkItems(items, c, v.faceValue, shop); return complete(v, c, shop, list, total); }
   if (!otp) {
-    const { list, total } = checkItems(items, c, v.faceValue); const otpv = String(crypto.randomInt(100000, 1000000));
+    const { list, total } = checkItems(items, c, v.faceValue, shop); const otpv = String(crypto.randomInt(100000, 1000000));
     v.pending = { hash: sha(otpv + v.id), list, total, shopId, attempts: 0, expiresAt: new Date(Date.now() + 10 * 60000).toISOString() }; await saveGv(v);
     await sms(v.phone, `Kostoma: ${shop.name} wants to use your gift voucher ${fmtCode(v.code)} for ${v.currency} ${total.toFixed(2)}. Share code ${otpv} only when you have your goods. Valid 10 minutes.`);
     return { needsHolderCode: true, to: mask(v.phone), total, currency: v.currency, expiresInMinutes: 10 };

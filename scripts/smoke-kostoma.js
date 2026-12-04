@@ -113,7 +113,13 @@ const pushes = []; k._setPostImplForTests(async (url, body, headers) => { pushes
   const rw = await k.rewardsOf(efua, shop.id); ok(rw.total === 2.5 + 0.5 && rw.entries.length === 2, 'rewards: 5% on the Unilever items plus 1% for on-time repayment');
 
   // ---- health and pharmacy category
-  ok((await k.catalogue()).categories.health_pharmacy === 'Health and pharmacy', 'health and pharmacy is a category');
+  ok((await k.catalogue()).categories.health_pharmacy === 'Non-prescription health products' && (await k.catalogue()).categories.cosmetics, 'non-prescription health and cosmetics are categories');
+  e = await rej(k.createShop(ama, { ...shopBody, name: 'Ama Pharmacy', kind: 'pharmacy' })); ok(e && /licence/.test(e.message), 'a pharmacy must give its licence number');
+  const ph = await k.createShop(ama, { ...shopBody, name: 'Ama Pharmacy', kind: 'pharmacy', licence: 'PC-12345' }); await k.approveShop(ph.id); ok(ph.kind === 'pharmacy', 'pharmacy registered');
+  e = await rej(k.createOffer(efua, { shopId: shop.id, customerPhone: '0241220003', items: [{ name: 'Paracetamol 500mg', category: 'health_pharmacy', qty: 1, price: 10 }] })); ok(e && /registered pharmacy/.test(e.message), 'a general store cannot sell health products on a voucher');
+  e = await rej(k.createOffer(ama, { shopId: ph.id, customerPhone: '0241220002', items: [{ name: 'Amoxicillin 500mg (prescription)', category: 'health_pharmacy', qty: 1, price: 20 }] })); ok(e && /InsureCredit/.test(e.message), 'prescription medicines point to InsureCredit');
+  const po = await k.createOffer(ama, { shopId: ph.id, customerPhone: '0241220002', items: [{ name: 'Paracetamol 500mg', category: 'health_pharmacy', qty: 1, price: 10 }, { name: 'Body lotion', category: 'cosmetics', qty: 1, price: 25 }] }); ok(po.amount === 35, 'a pharmacy sells non-prescription goods and cosmetics on a voucher'); await k.cancelOffer(ama, po.id);
+  const gs = await k.createOffer(efua, { shopId: shop.id, customerPhone: '0241220003', items: [{ name: 'Body lotion', category: 'cosmetics', qty: 1, price: 25 }] }); ok(gs.amount === 25, 'any shop may sell cosmetics'); await k.cancelOffer(efua, gs.id);
 
   // ---- sponsored gift vouchers (NGO / brand funded)
   e = await rej(sp.createOrg(ama, { name: 'Safe Start NGO', type: 'ngo' })); ok(e && e.status === 404, 'sponsorship is closed until switched on');
@@ -137,7 +143,7 @@ const pushes = []; k._setPostImplForTests(async (url, body, headers) => { pushes
   const lk = await sp.lookup(efua, shop.id, gcode.toLowerCase()); ok(lk.needsHolderCode && lk.categories.length === 2 && lk.faceValue === 50, 'shop looks up a code and sees what it covers (any case)');
   e = await rej(sp.redeem(efua, shop.id, { code: gcode, items: [{ name: 'Omo', category: 'soap_hygiene', qty: 1, price: 20 }] })); ok(e && /covers Food and drinks/.test(e.message), 'goods outside the campaign categories are refused');
   e = await rej(sp.redeem(efua, shop.id, { code: gcode, items: [{ name: 'Milk powder', category: 'food', qty: 1, price: 80 }] })); ok(e && /more than the voucher/.test(e.message), 'goods above the voucher value are refused');
-  let rq = await sp.redeem(efua, shop.id, { code: gcode, items: [{ name: 'Milk powder', category: 'food', qty: 1, price: 35 }, { name: 'Vitamins', category: 'health_pharmacy', qty: 1, price: 10 }] }); ok(rq.needsHolderCode && rq.total === 45, 'holder-bound voucher asks for the holder\'s one-time code');
+  let rq = await sp.redeem(efua, shop.id, { code: gcode, items: [{ name: 'Milk powder', category: 'food', qty: 1, price: 35 }, { name: 'Maize flour', category: 'food', qty: 1, price: 10 }] }); ok(rq.needsHolderCode && rq.total === 45, 'holder-bound voucher asks for the holder\'s one-time code');
   const otp = codeIn(lastTo('+233241220002').message);
   e = await rej(sp.redeem(efua, shop.id, { code: gcode, otp: '000000' })); ok(e && e.status === 422, 'wrong holder code refused');
   const done = await sp.redeem(efua, shop.id, { code: gcode, otp }); ok(done.ok && done.amount === 45 && done.sponsor === 'Safe Start NGO', 'holder code completes the claim');
