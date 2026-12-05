@@ -151,10 +151,11 @@ async function createShop(account, b = {}) {
   if ((await allOf(SHOP)).some((s) => s.ownerId === String(account._id) && s.name.toLowerCase() === name.toLowerCase())) throw err(409, 'You already registered a shop with that name.');
   const s = { id: rid('shp'), kind, licence, ownerId: String(account._id), ownerPhone: account.phone || null, name, area: String(b.area || '').trim().slice(0, 80), country, wallet: { provider: String(w.provider || 'MoMo').slice(0, 20), number: num, name: wname },
     status: cfg.shopApproval === 'auto' ? 'active' : 'pending', cashout: { enabled: false }, stats: { sales: 0, volume: 0, rewards: 0 }, createdAt: now() };
+  s.groups = b.groups ? await require('./kostomaGroups').resolve(b.groups) : [];
   s.inventory = []; let seeded = null; if (Array.isArray(b.items) && b.items.length) seeded = await require('./kostomaInventory').seedShop(s, b.items);
-  await saveShop(s); return { ...shopView(s), ...(seeded ? { itemsAdded: seeded.added, itemsSkipped: seeded.skipped } : {}) };
+  await saveShop(s); return { ...shopView(s), groups: await require('./kostomaGroups').groupsOf(s.groups), ...(seeded ? { itemsAdded: seeded.added, itemsSkipped: seeded.skipped } : {}) };
 }
-async function myShops(account) { const all = await allOf(SHOP); for (const s of all) await claimIfOwner(s, account); return all.filter((s) => s.ownerId === String(account._id)).map(shopView); }
+async function myShops(account) { const all = await allOf(SHOP); for (const s of all) await claimIfOwner(s, account); const G = require('./kostomaGroups'); return Promise.all(all.filter((s) => s.ownerId === String(account._id)).map(async (s) => ({ ...shopView(s), groups: await G.groupsOf(s.groups) }))); }
 async function setShopOptions(account, id, b = {}) {
   const s = await shopOwned(account, id); const cfg = await getConfig();
   if (b.cashout && b.cashout.enabled !== undefined) {
@@ -345,7 +346,7 @@ async function cashoutConfirm(account, shopId, id, { code } = {}) {
 // ------------------------------------------------------------------ operator tools
 async function listAll({ status, limit = 100 } = {}) { const out = []; for (const v of (await allOf(VCH)).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))) { if (status && v.status !== status) continue; out.push({ id: v.id, voucherNo: v.voucherNo, status: v.status, shop: v.shop.name, customer: mask(v.customer.phone), amount: v.amount, currency: v.currency, termination: v.termination, createdAt: v.createdAt }); if (out.length >= limit) break; } return { count: out.length, vouchers: out }; }
 async function adminGet(id) { const v = await store.settings.get(VCH + id); if (!v) throw err(404, 'voucher_not_found'); const { release: _r, consent, ...rest } = v; return { ...rest, customer: { name: v.customer.name, phone: mask(v.customer.phone) }, consent: consent && { at: consent.at, textVersion: consent.textVersion } }; }
-async function adminShops() { return { shops: (await allOf(SHOP)).map((s) => ({ ...shopView(s), ownerPhone: mask(s.ownerPhone) })) }; }
+async function adminShops() { return { shops: (await allOf(SHOP)).map((s) => ({ ...shopView(s), ownerPhone: mask(s.ownerPhone), groups: s.groups || [] })) }; }
 /** Sandbox only: play the lender and the wallet provider. Actions: approve, decline, fund, repay, default. */
 async function simulate(id, { action, amount } = {}) {
   const v = await store.settings.get(VCH + id); if (!v) throw err(404, 'voucher_not_found'); const no = v.voucherNo;

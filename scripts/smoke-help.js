@@ -109,5 +109,33 @@ const tokenOf = (m, kind) => new RegExp(`/${kind}/([a-z0-9]+)`).exec(m)[1];
   const r6 = await help.create(kwame, { shop: shop.id, amount: 20, summary: 'Bread and milk', benefactor: BEN }); const d6 = await store.settings.get('help:req:' + r6.id); d6.expiresAt = '2020-01-01T00:00:00Z'; await store.settings.set('help:req:' + r6.id, d6);
   ok((await help.sweep()).expired >= 1 && (await help.get(kwame, r6.id)).status === 'expired', 'unanswered requests expire');
   ok((await ap.hookUrls('http://x')).status.includes('/ap-remit-hooks/') && (await ap.checkSecret((await ap.secret()))) && !(await ap.checkSecret('wrong')), 'the partner callback address carries a secret that can be checked');
+
+  // started by the hospital from the Biller
+  const ten = { id: 'tn1', name: 'Test Clinic' }; const ten2 = { id: 'tn2', name: 'Other Clinic' };
+  await store.bills.insert({ id: 'bl1', tenantId: 'tn1', provider: 'Test Clinic', currency: 'GHS', patient: { name: 'Yaw Boateng', phone: '+233241330020' }, totals: { patientPayable: 300 } });
+  await store.bills.insert({ id: 'bl2', tenantId: 'tn1', provider: 'Test Clinic', currency: 'GHS', patient: { name: 'Yaw Boateng', phone: '+233241330020' }, totals: { patientPayable: 120 } });
+  e = await rej(help.facilityCreate(ten2, { billId: 'bl1', entry: 'hospital', benefactor: BEN })); ok(e && e.status === 404, 'a hospital cannot start a request on another hospital\'s bill');
+  e = await rej(help.facilityCreate(ten, { billId: 'bl1', amount: 999, entry: 'hospital', benefactor: BEN })); ok(e && e.status === 422, 'the amount cannot exceed the patient\'s share');
+  e = await rej(help.facilityCreate(ten, { billId: 'bl1', entry: 'hospital', benefactor: { name: 'X', phone: '+233241330020' } })); ok(e && e.status === 422, 'the benefactor cannot be the patient');
+  const f1 = await help.facilityCreate(ten, { billId: 'bl1', entry: 'hospital', benefactor: BEN });
+  ok(f1.status === 'awaiting_benefactor' && f1.amount === 300 && f1.origin.type === 'facility' && f1.patient.phone !== '+233241330020', 'the hospital can ask a benefactor for the patient\'s share');
+  const fg = lastTo('+447700900123'); ok(fg && /\/give\//.test(fg.message) && /Yaw/.test(fg.message), 'the benefactor is texted straight away');
+  ok(/asked Aunt Grace/.test(lastTo('+233241330020').message), 'the patient is told who was asked');
+  e = await rej(help.facilityCreate(ten, { billId: 'bl1', entry: 'hospital', benefactor: BEN })); ok(e && e.status === 409, 'only one open request per bill');
+  const fv = await help.bView(tokenOf(fg.message, 'give')); ok(fv.canPayShop && fv.recipient.kind === 'facility' && fv.brand === 'HNN Biller', 'the benefactor can pay the hospital directly');
+  await help.bChoose(tokenOf(fg.message, 'give'), { mode: 'to_person', payCurrency: 'GBP' });
+  const yaw = { ...(await mk('+233241330020', 'Yaw')) }; ok((await help.list(yaw)).some((x) => x.id === f1.id), 'the patient sees the hospital\'s request once their phone is confirmed');
+  ok((await help.facilityList(ten)).length === 1 && (await help.facilityList(ten2)).length === 0, 'each hospital sees only its own requests');
+  // the patient enters the benefactor, but cannot change the amount
+  const f2 = await help.facilityCreate(ten, { billId: 'bl2', entry: 'patient' });
+  ok(f2.status === 'awaiting_details' && !f2.benefactor.name && f2.detailsLink, 'the hospital can instead let the patient enter the benefactor');
+  const dm = lastTo('+233241330020'); ok(/\/details\//.test(dm.message), 'the patient is texted a details link'); const DT = tokenOf(dm.message, 'details');
+  let dv = await help.dView(DT); ok(dv.locked && dv.amount === 120 && dv.canEnter, 'the details page shows a fixed amount');
+  e = await rej(help.dSubmit(DT, { benefactor: { name: 'Me', phone: '+233241330020' } })); ok(e && e.status === 422, 'the patient cannot name their own number');
+  dv = await help.dSubmit(DT, { amount: 5, benefactor: { name: 'Uncle Kojo', phone: '+233241330030' } });
+  ok(!dv.canEnter && dv.benefactor.name === 'Uncle Kojo' && (await help.facilityGet(ten, f2.id)).amount === 120, 'an amount sent by the patient is ignored');
+  ok(/\/give\//.test(lastTo('+233241330030').message), 'the benefactor is texted once the patient adds them');
+  e = await rej(help.dSubmit(DT, { benefactor: { name: 'Other', phone: '+233241330031' } })); ok(e && e.status === 409, 'the details can be added only once');
+  e = await rej(help.facilityCancel(ten2, f2.id)); ok(e && e.status === 404, 'another hospital cannot cancel it');
   console.log(`\n${a} checks`); process.exit(process.exitCode || 0);
 })().catch((x) => { console.error(x); process.exit(1); });

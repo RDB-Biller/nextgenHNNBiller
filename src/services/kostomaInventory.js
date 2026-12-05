@@ -100,6 +100,8 @@ async function bulkShops(b = {}) {
       shop = { id: rid('shp'), kind, licence, ownerId: owner ? String(owner._id) : null, claimPhone: g.ownerPhone, ownerPhone: g.ownerPhone, name: g.name, area: pick(f, 'area', 'town', 'location', 'market').slice(0, 80), country: cn, wallet: { provider: pick(f, 'wallet_provider', 'provider', 'network').slice(0, 20) || 'MoMo', number: wn, name: wname }, status: 'active', cashout: { enabled: false }, stats: { sales: 0, volume: 0, rewards: 0 }, createdAt: now(), createdBy: 'master_control', inventory: [] };
       entry.action = 'created'; entry.owner = owner ? 'linked to an existing account' : 'will be linked when the owner signs in with that number';
     } else { if (entry.problems.length) { summary.push(entry); continue; } entry.action = 'updated'; }
+    const gcodes = pick(f, 'group_codes', 'groups', 'group_code', 'group').split(/[;,|]/).map((x) => x.trim()).filter(Boolean);
+    for (const code of gcodes) { try { const ids = await require('./kostomaGroups').resolve({ codes: [code] }); shop.groups = [...new Set([...(shop.groups || []), ...ids])]; } catch (e) { entry.problems.push(e.message); } }
     const only = pick(f, 'inventory_only', 'items_only', 'fixed_items'); if (only) shop.inventoryOnly = /^(y|yes|true|1)$/i.test(only);
     entry.items = applyItems(shop, g.rows, { mode, source: 'bulk' });
     if (!dry) { await saveShop(shop); existing.push(shop); }
@@ -125,8 +127,8 @@ async function deletePriceList(id) { const p = await store.settings.get(PLIST + 
 /** Put a list into shops: scope { all } | { country } | { kind } | { shopIds }. Items that a shop may not sell (a general store and a pharmacy-only item) are skipped for that shop. */
 async function applyPriceList(id, b = {}) {
   const p = await store.settings.get(PLIST + id); if (!p || p.deleted) throw err(404, 'price_list_not_found'); const sc = b.scope || {};
-  const shops = (await allOf(SHOP)).filter((s) => (sc.shopIds ? sc.shopIds.includes(s.id) : (sc.all || (sc.country ? s.country === String(sc.country).toUpperCase() : false) || (sc.kind ? (s.kind || 'store') === sc.kind : false))) && s.country === p.country);
-  if (!shops.length) throw err(422, 'No shops match. Choose all shops, a type, or specific shops in the same country as the list.');
+  const shops = (await allOf(SHOP)).filter((s) => (sc.shopIds ? sc.shopIds.includes(s.id) : (sc.all || (sc.groupId ? (s.groups || []).includes(sc.groupId) : false) || (sc.country ? s.country === String(sc.country).toUpperCase() : false) || (sc.kind ? (s.kind || 'store') === sc.kind : false))) && s.country === p.country);
+  if (!shops.length) throw err(422, 'No shops match. Choose all shops, a group, a type, or specific shops in the same country as the list.');
   const mode = b.mode === 'replace' ? 'replace' : 'merge'; let touched = 0; let skipped = 0;
   for (const s of shops) {
     const rows = p.items.map((i) => ({ name: i.name, price: i.price, category: i.category, brand: i.brand })); const r = applyItems(s, rows, { mode, source: p.id }); skipped += r.skipped.length; touched++;

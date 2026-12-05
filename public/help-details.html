@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><meta name="robots" content="noindex"/>
+<title>Who can help with your bill?</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet"/>
+<style>
+:root{--ac:#0E5C4A;--ink:#14231e;--muted:#5b6b64;--line:#dfe6e1;--bg:#f6f8f5}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.55 Inter,system-ui,sans-serif}
+.wrap{max-width:560px;margin:0 auto;padding:0 18px 50px}header{background:var(--ac);color:#fff;padding:18px 0}header .wrap{padding-bottom:0}
+.brand{font:600 22px Fraunces,Georgia,serif}h1{font:600 1.7rem/1.15 Fraunces,Georgia,serif;margin:22px 0 8px}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0}.amt{font:600 2rem Fraunces,Georgia,serif;color:var(--ac)}
+.note{font-size:.9rem;color:var(--muted)}.ev{background:#e4efe9;border-radius:12px;padding:12px 14px;margin:14px 0}.ev b{display:block}
+.btn{display:block;width:100%;text-align:center;text-decoration:none;background:var(--ac);color:#fff;border:0;border-radius:12px;padding:15px 18px;font:600 1.05rem Inter,sans-serif;cursor:pointer;margin-top:10px}.btn.out{background:#fff;color:var(--ac);border:1.5px solid var(--ac)}.btn[disabled]{opacity:.55}
+.opt{display:block;width:100%;text-align:left;background:#fff;border:2px solid var(--line);border-radius:14px;padding:14px 16px;margin:10px 0;cursor:pointer;font:inherit}.opt[aria-pressed=true]{border-color:var(--ac);background:#eef6f2}.opt b{display:block}.opt span{color:var(--muted);font-size:.93rem}
+label{display:block;font-weight:600;margin:14px 0 6px}input,select{width:100%;font:inherit;padding:12px 13px;border:2px solid var(--line);border-radius:10px;min-height:48px;background:#fff}
+.err{color:#9c2a1a;font-size:.93rem;margin:8px 0 0}.test{background:#fbeccb;border-radius:10px;padding:12px 14px;margin:12px 0;font-size:.95rem}.link{background:none;border:0;color:var(--ac);text-decoration:underline;font:inherit;cursor:pointer;padding:8px 0}
+:focus-visible{outline:3px solid #e0a800;outline-offset:2px}[hidden]{display:none!important}ul{margin:6px 0 0;padding-left:20px}.q{font-size:.95rem;color:var(--ink);background:#f6f8f5;border-radius:10px;padding:10px 12px;margin-top:10px}
+</style></head><body>
+<header><div class="wrap"><div class="brand" id="brand">Who can help with your bill?</div></div></header>
+<main class="wrap" id="app"><p class="note" style="margin-top:24px">Loading…</p></main>
+<script>
+(function(){var T=location.pathname.split("/").filter(Boolean).pop(),app=document.getElementById("app"),D=null;
+function esc(t){return String(t==null?"":t).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+function money(a,c){try{return new Intl.NumberFormat("en",{style:"currency",currency:c,maximumFractionDigits:2}).format(a)}catch(e){return c+" "+a}}
+function api(b){return fetch("/help/api/d/"+T,{method:b?"POST":"GET",headers:{"Content-Type":"application/json"},body:b?JSON.stringify(b):undefined}).then(function(r){return r.json().catch(function(){return{}}).then(function(d){if(!r.ok)throw new Error(d.error||"Something went wrong.");return d})})}
+function summary(){return '<h1>Your share of the bill</h1><div class="card"><div class="note">Set by '+esc(D.facility)+'. You cannot change this.</div><div><b>'+esc(D.summary)+'</b></div><div class="amt" style="margin-top:8px">'+esc(money(D.amount,D.currency))+'</div></div>'}
+function draw(){document.getElementById("brand").textContent=D.brand;
+ if(D.canEnter){app.innerHTML=summary()+'<p>Who could help you pay this? A relative, an employer or a well-wisher, at home or abroad. We text them exactly what it is for, and they choose how to help.</p>'+
+  '<label for="n">Their name</label><input id="n" autocomplete="off" maxlength="60"/><label for="p">Their mobile number</label><input id="p" inputmode="tel" placeholder="+44 7700 900123"/><p class="note" style="margin:4px 0 0">Include the country code if they live abroad.</p>'+
+  '<label for="c">Country they live in (optional)</label><input id="c" maxlength="2" placeholder="GB"/><div class="err" id="e" hidden></div><button class="btn" id="go" style="margin-top:18px">Ask them to help</button>';
+  document.getElementById("go").onclick=function(){var b=this,e=document.getElementById("e");b.disabled=true;e.hidden=true;
+   api({benefactor:{name:document.getElementById("n").value,phone:document.getElementById("p").value,country:document.getElementById("c").value}}).then(function(d){D=d;draw()}).catch(function(x){e.textContent=x.message;e.hidden=false;b.disabled=false})};return}
+ var b=D.benefactor;app.innerHTML=summary()+(b?'<div class="card"><b>We asked '+esc(b.name)+' ('+esc(b.phone)+') to help.</b><p class="note" style="margin-bottom:0">We will text you when they answer. Reference '+esc(D.no)+'.</p></div>':'<div class="card"><b>This link is closed.</b><p class="note" style="margin-bottom:0">Ask '+esc(D.facility)+' to send it again.</p></div>')}
+api().then(function(d){D=d;draw()}).catch(function(e){app.innerHTML='<h1>This link does not work</h1><p class="note">'+esc(e.message)+' Ask the hospital to send it again.</p>'})})();
+</script></body></html>

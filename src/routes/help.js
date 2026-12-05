@@ -35,6 +35,9 @@ api.get('/b/:token', limiter(60, 60000), wrap(async (req, res) => res.json(await
 api.post('/b/:token/quote', limiter(30, 60000), wrap(async (req, res) => res.json(await help.bQuote(req.params.token, req.body || {}))));
 api.post('/b/:token/choose', limiter(10, 60000), wrap(async (req, res) => res.json(await help.bChoose(req.params.token, req.body || {}))));
 api.post('/b/:token/sandbox-pay', limiter(10, 60000), wrap(async (req, res) => res.json(await help.sandboxPay(req.params.token, (req.body || {}).status))));
+// the patient's details page (hospital-started requests): amount and purpose are fixed
+api.get('/d/:token', limiter(60, 60000), wrap(async (req, res) => res.json(await help.dView(req.params.token))));
+api.post('/d/:token', limiter(10, 60000), wrap(async (req, res) => res.json(await help.dSubmit(req.params.token, req.body || {}))));
 // the shop's receipt
 api.get('/r/:token', limiter(60, 60000), wrap(async (req, res) => res.json(await help.rView(req.params.token))));
 api.post('/r/:token', limiter(10, 60000), wrap(async (req, res) => res.json(await help.submitReceipt(req.params.token, req.body || {}))));
@@ -50,4 +53,13 @@ admin.get('/config', wrap(async (req, res) => res.json({ config: ap.view(await a
 admin.put('/config', wrap(async (req, res) => res.json({ config: await ap.setConfig(req.body || {}) })));
 admin.post('/secret/rotate', wrap(async (req, res) => { await ap.rotateSecret(); res.json({ hookUrls: await ap.hookUrls(`${req.protocol}://${req.get('host')}`) }); }));
 admin.get('/requests', wrap(async (_q, res) => res.json(await help.adminList())));
-module.exports = { api, hooks, admin };
+
+// the hospital, from the Biller (mounted under /api/v1 after tenant auth)
+const facility = express.Router();
+facility.use(express.json({ limit: '50kb' }));
+facility.get('/', wrap(async (req, res) => res.json({ requests: await help.facilityList(req.tenant, req.query.billId ? String(req.query.billId) : null) })));
+facility.post('/', limiter(30, 60000), wrap(async (req, res) => res.status(201).json(await help.facilityCreate(req.tenant, req.body || {}))));
+facility.get('/:id', wrap(async (req, res) => res.json(await help.facilityGet(req.tenant, req.params.id))));
+facility.post('/:id/cancel', wrap(async (req, res) => res.json(await help.facilityCancel(req.tenant, req.params.id))));
+facility.post('/:id/resend', limiter(10, 60000), wrap(async (req, res) => res.json(await help.facilityResend(req.tenant, req.params.id))));
+module.exports = { api, hooks, admin, facility };

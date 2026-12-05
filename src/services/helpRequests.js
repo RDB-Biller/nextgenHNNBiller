@@ -21,6 +21,7 @@ const ap = require('./apRemit');
  * When a lender declined a person's loan, the request carries that as evidence, verified by HNN, so the benefactor
  * can see the need is real. Declined people are prompted to ask.
  */
+const DTOK = 'help:dtok:';
 const REQ = 'help:req:'; const TOK = 'help:tok:'; const RTOK = 'help:rtok:'; const PAY = 'help:pay:';
 const { err, now, round2, dial, validPhone, mask, rid, allOf, sms, tell, first } = k._internal;
 const ALPHA = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -33,20 +34,23 @@ const receiptLink = (r) => `${giveBase(r.product)}/receipt/${r.receipt.token}`;
 const save = (r) => store.settings.set(REQ + r.id, r);
 const ev = (r, type, detail) => { (r.history = r.history || []).push({ at: now(), type, ...(detail ? { detail } : {}) }); };
 const money = (a, c) => `${c} ${Number(a).toFixed(2)}`;
-const brand = (p) => (p === 'insurecredit' ? 'InsureCredit' : 'Kostoma');
+const brand = (p) => (p === 'insurecredit' ? 'InsureCredit' : p === 'facility' ? 'HNN Biller' : 'Kostoma');
+const detailsLink = (r) => `${giveBase(r.product)}/details/${r.detailsToken}`;
 const clip = (s, n) => String(s || '').trim().slice(0, n);
 
 const requesterView = (r) => ({
   id: r.id, no: r.no, product: r.product, status: r.status, summary: r.need.summary, items: r.need.items || [], lines: r.need.lines || [], amount: r.need.amount, currency: r.need.currency,
-  recipientName: r.need.recipient ? r.need.recipient.name : null, benefactor: { name: r.benefactor.name, phone: mask(r.benefactor.phone), country: r.benefactor.country },
+  recipientName: r.need.recipient ? r.need.recipient.name : null, benefactor: { name: r.benefactor.name || null, phone: r.benefactor.phone ? mask(r.benefactor.phone) : null, country: r.benefactor.country || null },
+  origin: r.origin ? { type: r.origin.type, by: r.origin.by, entry: r.origin.entry } : null, detailsLink: r.status === 'awaiting_details' ? detailsLink(r) : null,
   evidence: r.evidence, mode: r.mode, paid: r.payment ? { amount: r.payment.quote.amount, currency: r.payment.quote.currency, status: r.payment.status } : null,
   receipt: r.receipt && r.receipt.at ? { at: r.receipt.at, amount: r.receipt.amount, note: r.receipt.note, number: r.receipt.number } : null,
   link: giveLink(r), receiptLink: r.mode === 'to_person' && !(r.receipt && r.receipt.at) ? receiptLink(r) : null,
   next: nextFor(r), history: r.history.map((h) => ({ at: h.at, type: h.type })), expiresAt: r.expiresAt, createdAt: r.createdAt,
 });
 function nextFor(r) {
-  const who = r.benefactor.name;
+  const who = r.benefactor.name || 'your benefactor';
   return ({
+    awaiting_details: `${(r.origin && r.origin.by) || 'The facility'} texted you a link to add who should be asked to help. The amount and purpose are fixed.`,
     awaiting_benefactor: `Waiting for ${who} to open the link and choose how to help. You can send the link again.`,
     awaiting_payment: `${who} has chosen how to help and is paying now.`,
     paid: 'The payment is on its way. We will text you when it arrives.',
@@ -134,8 +138,10 @@ async function notifyBenefactor(r) {
   await sms(r.benefactor.phone, `${brand(r.product)}: ${first(r.requester.name)} asked you to help with ${what} (${money(r.need.amount, r.need.currency)}).${evid} See exactly what it is for, and choose how to help, here: ${giveLink(r)} . You are never charged by opening it.`);
 }
 
-const mineOf = async (account, id) => { const r = await store.settings.get(REQ + id); if (!r || r.requester.id !== String(account._id)) throw err(404, 'request_not_found'); return r; };
-async function list(account) { return (await allOf(REQ)).filter((r) => r.requester.id === String(account._id)).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).map(requesterView); }
+// a request is yours if you made it, or if a facility made it for your confirmed phone number
+const isMine = (r, account) => (r.requester.id ? r.requester.id === String(account._id) : !!(account.phoneVerified && account.phone && account.phone === r.requester.phone));
+const mineOf = async (account, id) => { const r = await store.settings.get(REQ + id); if (!r || !isMine(r, account)) throw err(404, 'request_not_found'); return r; };
+async function list(account) { return (await allOf(REQ)).filter((r) => isMine(r, account)).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).map(requesterView); }
 async function get(account, id) { return requesterView(await mineOf(account, id)); }
 async function cancel(account, id) { const r = await mineOf(account, id); if (r.status !== 'awaiting_benefactor') throw err(409, 'This request can no longer be cancelled.'); r.status = 'cancelled'; ev(r, 'cancelled'); await save(r); return requesterView(r); }
 async function resend(account, id) { const r = await mineOf(account, id); if (r.status !== 'awaiting_benefactor') throw err(409, 'This request is no longer waiting.'); if (r.history.filter((h) => h.type === 'resent').length >= 3) throw err(429, 'You already sent this three times.'); ev(r, 'resent'); await save(r); await notifyBenefactor(r); return requesterView(r); }
@@ -143,7 +149,7 @@ async function confirmReceived(account, id) { const r = await mineOf(account, id
 
 // ---- benefactor (the token in the link is the credential)
 async function byToken(t) { const id = await store.settings.get(TOK + String(t || '')); const r = id && await store.settings.get(REQ + id); if (!r) throw err(404, 'This link is not valid.'); return r; }
-async function expireIf(r) { if (r.status === 'awaiting_benefactor' && Date.now() > Date.parse(r.expiresAt)) { r.status = 'expired'; ev(r, 'expired'); await save(r); } return r; }
+async function expireIf(r) { if (['awaiting_benefactor', 'awaiting_details'].includes(r.status) && Date.now() > Date.parse(r.expiresAt)) { r.status = 'expired'; ev(r, 'expired'); await save(r); } return r; }
 async function bView(t) {
   const r = await expireIf(await byToken(t)); if (!r.openedAt) { r.openedAt = now(); ev(r, 'opened'); await save(r); await tell(r.requester.phone, brand(r.product), `${r.benefactor.name} opened your request ${r.no}.`, r.no); }
   const v = benefactorView(r); v.payCurrencies = (await ap.getConfig()).payCurrencies; return v;
@@ -195,6 +201,69 @@ async function submitReceipt(t, b = {}) {
   await tell(r.requester.phone, brand(r.product), `${by} sent your benefactor the receipt (${r.no}). Thank you for using ${brand(r.product)}.`, r.no); return rView(t);
 }
 
-async function sweep() { let n = 0; for (const r of await allOf(REQ)) if (r.status === 'awaiting_benefactor' && Date.now() > Date.parse(r.expiresAt)) { r.status = 'expired'; ev(r, 'expired'); await save(r); n++; await tell(r.requester.phone, brand(r.product), `Your request ${r.no} expired without an answer. You can ask again.`, r.no); } return { expired: n }; }
+async function sweep() { let n = 0; for (const r of await allOf(REQ)) if (['awaiting_benefactor', 'awaiting_details'].includes(r.status) && Date.now() > Date.parse(r.expiresAt)) { r.status = 'expired'; ev(r, 'expired'); await save(r); n++; await tell(r.requester.phone, brand(r.product), `Your request ${r.no} expired without an answer. You can ask again.`, r.no); } return { expired: n }; }
 async function adminList() { return (await allOf(REQ)).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, 300).map((r) => ({ id: r.id, no: r.no, product: r.product, status: r.status, requester: r.requester.phone, benefactor: `${r.benefactor.name} ${r.benefactor.phone}`, amount: r.need.amount, currency: r.need.currency, mode: r.mode, evidence: !!r.evidence, createdAt: r.createdAt })); }
-module.exports = { status, shopLookup, create, list, get, cancel, resend, confirmReceived, bView, bQuote, bChoose, onPayment, sandboxPay, rView, submitReceipt, sweep, adminList, _internal: { giveLink, receiptLink } };
+
+/* ---------- started by the facility (the Biller) ----------
+ * The hospital can start the request for a patient's bill. Two ways:
+ *   entry 'hospital': the hospital types the benefactor and the benefactor is texted straight away.
+ *   entry 'patient':  the patient is texted a link and types the benefactor themselves. The amount and purpose are
+ *                     fixed by the hospital; the patient cannot change them, only say who to ask.
+ * Either way the benefactor can pay the facility directly or the patient, and the money moves through AP Remittance. */
+function benefactorInput(b, patientPhone) {
+  const bn = clip(b && b.name, 60); const bp = dial(b && b.phone);
+  if (bn.length < 2) throw err(422, 'Enter the benefactor\'s name.');
+  if (!validPhone(bp)) throw err(422, 'Enter the benefactor\'s mobile number with the country code if they live abroad, for example +44 7700 900123.');
+  if (bp === patientPhone) throw err(422, 'The benefactor needs a different number from the patient\'s.');
+  return { name: bn, phone: bp, email: clip(b.email, 120) || null, country: clip(b.country, 2).toUpperCase() || null, relationship: clip(b.relationship, 40) || null };
+}
+async function facilityCreate(tenant, b = {}) {
+  const c = await open();
+  const bill = await store.bills.get(String(b.billId || '')); if (!bill || bill.tenantId !== tenant.id) throw err(404, 'bill_not_found');
+  const share = round2(bill.totals.patientPayable); if (!(share > 0)) throw err(422, 'There is nothing for the patient to pay on this bill.');
+  const amount = b.amount != null && b.amount !== '' ? round2(b.amount) : share;
+  if (!(amount > 0) || amount > share + 0.005) throw err(422, `Choose an amount up to the patient's share, ${money(share, bill.currency)}.`);
+  const phone = dial(b.patientPhone || (bill.patient && bill.patient.phone)); if (!validPhone(phone)) throw err(422, 'The patient\'s mobile number is needed, with the country code if abroad.');
+  const ref = `bill:${bill.id}`;
+  if ((await allOf(REQ)).some((r) => r.need.ref === ref && ['awaiting_details', ...ACTIVE].includes(r.status))) throw err(409, 'A request for this bill is already open.');
+  const entry = b.entry === 'patient' ? 'patient' : 'hospital';
+  const benefactor = entry === 'hospital' ? benefactorInput(b.benefactor, phone) : { name: '', phone: '', email: null, country: null, relationship: null };
+  const fname = bill.provider || tenant.name;
+  const r = { id: rid('hr'), no: `HR-${crypto.randomInt(100000, 1000000)}`, product: 'facility', token: token(14),
+    requester: { id: null, name: (bill.patient && bill.patient.name) || '', phone, country: null, payout: { provider: 'mobile money', number: phone } },
+    origin: { type: 'facility', tenantId: tenant.id, billId: bill.id, by: fname, entry },
+    need: { summary: `Your share of the medical bill at ${fname}`, items: [], amount, currency: bill.currency, ref,
+      recipient: { kind: 'facility', id: tenant.id, name: fname, wallet: null, phone: (tenant.contact && tenant.contact.phone) || null, country: null } },
+    evidence: null, benefactor, mode: null, status: entry === 'hospital' ? 'awaiting_benefactor' : 'awaiting_details', payment: null, receipt: { token: token(14), at: null }, history: [],
+    detailsToken: entry === 'patient' ? token(14) : null, createdAt: now(), expiresAt: new Date(Date.now() + c.requestTtlDays * 86400000).toISOString() };
+  ev(r, 'requested', { by: fname, entry }); await save(r); await store.settings.set(TOK + r.token, r.id); await store.settings.set(RTOK + r.receipt.token, r.id);
+  if (r.detailsToken) await store.settings.set(DTOK + r.detailsToken, r.id);
+  if (entry === 'hospital') { await notifyBenefactor(r); await sms(phone, `${fname}: we asked ${benefactor.name} to help with your share of the bill (${money(amount, bill.currency)}). Reference ${r.no}. They will see exactly what it is for.`); }
+  else await notifyPatientForDetails(r);
+  return facilityView(r);
+}
+const notifyPatientForDetails = (r) => sms(r.requester.phone, `${r.origin.by}: you can ask a relative or well-wisher to help with your share of the bill (${money(r.need.amount, r.need.currency)}). Add who to ask here: ${detailsLink(r)} . The amount is set by the hospital.`);
+const facilityView = (r) => ({ ...requesterView(r), patient: { name: r.requester.name, phone: mask(r.requester.phone) }, billId: r.origin.billId });
+async function facilityOwn(tenant, id) { const r = await store.settings.get(REQ + id); if (!r || !r.origin || r.origin.tenantId !== tenant.id) throw err(404, 'request_not_found'); return r; }
+async function facilityList(tenant, billId) { return (await allOf(REQ)).filter((r) => r.origin && r.origin.tenantId === tenant.id && (!billId || r.origin.billId === billId)).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, 200).map(facilityView); }
+async function facilityGet(tenant, id) { return facilityView(await facilityOwn(tenant, id)); }
+async function facilityCancel(tenant, id) { const r = await facilityOwn(tenant, id); if (!['awaiting_benefactor', 'awaiting_details'].includes(r.status)) throw err(409, 'This request can no longer be cancelled.'); r.status = 'cancelled'; ev(r, 'cancelled'); await save(r); return facilityView(r); }
+async function facilityResend(tenant, id) {
+  const r = await facilityOwn(tenant, id); if (!['awaiting_benefactor', 'awaiting_details'].includes(r.status)) throw err(409, 'This request is no longer waiting.');
+  if (r.history.filter((h) => h.type === 'resent').length >= 3) throw err(429, 'Already sent three times.');
+  ev(r, 'resent'); await save(r); if (r.status === 'awaiting_details') await notifyPatientForDetails(r); else await notifyBenefactor(r); return facilityView(r);
+}
+/** The patient's details page: the amount and purpose are shown and cannot be changed. */
+async function dByToken(t) { const id = await store.settings.get(DTOK + String(t || '')); const r = id && await store.settings.get(REQ + id); if (!r) throw err(404, 'This link is not valid.'); return expireIf(r); }
+const dViewOf = (r) => ({ no: r.no, brand: brand(r.product), facility: r.need.recipient.name, forName: first(r.requester.name), summary: r.need.summary, amount: r.need.amount, currency: r.need.currency, locked: true,
+  status: r.status, canEnter: r.status === 'awaiting_details', benefactor: r.benefactor.name ? { name: r.benefactor.name, phone: mask(r.benefactor.phone), country: r.benefactor.country } : null, expiresAt: r.expiresAt });
+async function dView(t) { return dViewOf(await dByToken(t)); }
+async function dSubmit(t, b = {}) {
+  const r = await dByToken(t); if (r.status === 'expired') throw err(409, 'This link has expired. Ask the hospital to send it again.');
+  if (r.status !== 'awaiting_details') throw err(409, 'Someone has already been asked for this bill.');
+  r.benefactor = benefactorInput(b.benefactor || b, r.requester.phone); r.status = 'awaiting_benefactor'; ev(r, 'details_added'); await save(r);
+  await notifyBenefactor(r); await sms(r.requester.phone, `${r.origin.by}: we asked ${r.benefactor.name} to help with your share of the bill (${money(r.need.amount, r.need.currency)}). Reference ${r.no}.`);
+  return dViewOf(r);
+}
+
+module.exports = { facilityCreate, facilityList, facilityGet, facilityCancel, facilityResend, dView, dSubmit, status, shopLookup, create, list, get, cancel, resend, confirmReceived, bView, bQuote, bChoose, onPayment, sandboxPay, rView, submitReceipt, sweep, adminList, _internal: { giveLink, receiptLink } };

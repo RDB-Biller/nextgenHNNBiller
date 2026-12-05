@@ -130,6 +130,7 @@ app.use('/kostoma/api', kostomaRoutes.api);
 app.use('/kostoma-hooks', kostomaRoutes.hooks);
 app.use('/help/api', helpRoutes.api);
 app.use('/ap-remit-hooks', helpRoutes.hooks);
+app.get('/details/:t', (_q, res) => res.sendFile(path.join(PUBLIC, 'help-details.html')));
 app.get('/give/:t', (req, res) => res.sendFile(path.join(PUBLIC, 'give.html')));
 app.get('/receipt/:t', (req, res) => res.sendFile(path.join(PUBLIC, 'receipt.html')));
 app.use('/partner-api', partnerRoutes.api);
@@ -182,6 +183,7 @@ app.use('/api/v1/emr', emrRoutes);
 // Clinic / EHR / EMR API — tenant key
 app.use('/api/v1', authTenant);
 app.use('/api/v1', requireLicense);  // no-op unless HNN requires a licence
+app.use('/api/v1/help-requests', helpRoutes.facility);
 app.use('/api/v1/bills', billsRoutes);
 app.use('/api/v1/payments', paymentsRoutes);
 app.use('/api/v1/claims', claimsRoutes);

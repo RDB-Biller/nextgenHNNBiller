@@ -15,6 +15,7 @@
     "smoke:kostoma": "node scripts/smoke-kostoma.js",
     "smoke:help": "node scripts/smoke-help.js",
     "smoke:inventory": "node scripts/smoke-inventory.js",
+    "smoke:groups": "node scripts/smoke-groups.js",
     "smoke:ai-adjudication": "node scripts/smoke-ai-adjudication.js",
     "smoke:savings": "node scripts/smoke-savings.js",
     "smoke:patient-accounts": "node scripts/smoke-patient-accounts.js",
