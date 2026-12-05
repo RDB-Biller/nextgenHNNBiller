@@ -15,6 +15,11 @@
     <p class="muted" style="margin-top:0;font-size:13px">Every bill sends the patient a link to confirm the charges. These haven't been confirmed yet — oldest first. A dispute needs your follow-up; the link is safe to re-share with the patient over WhatsApp/SMS yourself.</p>
     <div id="pendingVerif"></div>
   </div>
+  <div class="card" style="margin-bottom:16px" id="scCard" hidden><h2>Hospital cash point (BirthPrep)</h2>
+    <p class="muted" style="margin-top:0;font-size:13px" id="scNote"></p>
+    <div class="row"><div class="field"><label>Withdrawal code</label><input id="scCode" inputmode="numeric" maxlength="8" placeholder="8 digits from the saver's text"/></div><div class="field"><label>Saver enters her PIN</label><input id="scPin" type="password" inputmode="numeric" maxlength="6"/></div></div>
+    <button class="primary" onclick="scRedeem()">Check and pay out</button> <span id="scOut"></span>
+    <div id="scDep" hidden><h3 style="margin:14px 0 4px">Cash deposit</h3><div class="row"><div class="field"><label>Plan number</label><input id="scPlan" inputmode="numeric"/></div><div class="field"><label>Amount</label><input id="scAmt" inputmode="decimal"/></div></div><button onclick="scDeposit()">Record deposit</button> <span id="scDOut"></span></div></div>
   <div class="card" style="margin-bottom:16px" id="wcCard" hidden><h2>Working-capital advance</h2>
     <p class="muted" id="wcTerms" style="margin-top:0;font-size:13px"></p><div id="wcOpen"></div>
     <div id="wcForm"><div class="row"><div class="field"><label>Amount</label><input id="wcAmt" inputmode="decimal" oninput="wcQuote()"/></div><div class="field"><label>What it is for</label><input id="wcWhat" placeholder="Payroll while claims are paid"/></div></div>
@@ -85,5 +90,15 @@ async function wcLoad(){try{const r=await fetch('/api/v1/working-capital',{heade
 function wcQuote(){const n=parseFloat(document.getElementById('wcAmt').value);document.getElementById('wcQ').textContent=WC&&n>0?`You repay ${(n*(1+WC.terms.feePct/100)).toFixed(2)} in ${WC.terms.tenorDays} days.`:'';}
 async function wcAsk(){const r=await fetch('/api/v1/working-capital',{method:'POST',headers:wcH(),body:JSON.stringify({amount:parseFloat(document.getElementById('wcAmt').value),purpose:document.getElementById('wcWhat').value})});const o=await r.json().catch(()=>({}));document.getElementById('wcQ').textContent=r.ok?'Request sent to the financier.':(o.error||'Could not send');wcLoad();}
 wcLoad();document.getElementById('apikey').addEventListener('change',wcLoad);
+</script>
+<script>
+// Hospital cash point: pay out a saver's withdrawal code (with her PIN) and take optional cash deposits. Switched on in Master Control.
+const scH=()=>({'x-api-key':document.getElementById('apikey').value.trim(),'Content-Type':'application/json'});
+async function scLoad(){try{const r=await fetch('/api/v1/secure-cash',{headers:scH()});if(!r.ok)return;const o=await r.json();const on=o.status.enabled&&o.status.channels.some(c=>c.key==='hospital_cashier');document.getElementById('scCard').hidden=!on;if(!on)return;
+ document.getElementById('scNote').textContent=(o.status.offlineMode?'Digital payments are down: cash withdrawals are the main way savers reach their money. ':'')+'Ask the saver for the code from her text, then let her type her PIN. Pay out only when it says Paid.';document.getElementById('scDep').hidden=!o.status.deposits;}catch(e){}}
+async function scRedeem(){const out=document.getElementById('scOut');const r=await fetch('/api/v1/secure-cash/redeem',{method:'POST',headers:scH(),body:JSON.stringify({code:document.getElementById('scCode').value,pin:document.getElementById('scPin').value})});const o=await r.json().catch(()=>({}));document.getElementById('scPin').value='';
+ out.innerHTML=r.ok?`<b style="color:#1f7a4a">Paid: give ${o.saver} ${o.currency} ${o.amount.toFixed(2)} (${o.ref})</b>`:`<b style="color:#b3261e">${o.error||'Refused'}</b>`;if(r.ok)document.getElementById('scCode').value='';}
+async function scDeposit(){const r=await fetch('/api/v1/secure-cash/deposits',{method:'POST',headers:scH(),body:JSON.stringify({planNo:document.getElementById('scPlan').value,amount:parseFloat(document.getElementById('scAmt').value)})});const o=await r.json().catch(()=>({}));document.getElementById('scDOut').textContent=r.ok?`Recorded. Plan ${o.planNo} now has ${o.saved}.`:(o.error||'Refused');}
+scLoad();document.getElementById('apikey').addEventListener('change',scLoad);
 </script>
 </body></html>
