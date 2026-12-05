@@ -242,7 +242,8 @@ function pgRepo(exec) {
     },
     settings: {
       get: (k) => one('SELECT data FROM settings WHERE key=$1', [k]),
-      set: (k, v) => exec('INSERT INTO settings (key,data) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET data=EXCLUDED.data, updated_at=now()', [k, v]),
+      // Always JSON-encode: the pg driver sends a bare string as text (not JSON) and an array as a Postgres array, both of which a json column rejects.
+      set: (k, v) => exec('INSERT INTO settings (key,data) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET data=EXCLUDED.data, updated_at=now()', [k, JSON.stringify(v === undefined ? null : v)]),
       keys: async (prefix) => (await exec('SELECT key FROM settings WHERE left(key, length($1)) = $1', [prefix])).rows.map((r) => r.key),
     },
     networks: {

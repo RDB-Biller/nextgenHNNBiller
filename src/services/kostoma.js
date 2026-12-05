@@ -61,6 +61,8 @@ const base = () => String(config.messaging.publicBaseUrl || '').replace(/\/$/, '
 const appUrl = () => String(process.env.KOSTOMA_APP_URL || 'https://kostoma-app-production.up.railway.app').replace(/\/$/, '');
 
 // ------------------------------------------------------------------ settings
+// HNN's own numbers are always Super Admins (merchant and customer on one number, for testing).
+const OWNERS = ['+233593845652', '+233557389017'];
 const DEFAULTS = () => ({
   enabled: false, requireVerifiedPhone: true, shopApproval: 'manual', offerTtlHours: 24, releaseWindowHours: 24, disputeHours: 24, tenorDays: 42, maxOpenPerCustomer: 2,
   countries: {
@@ -69,13 +71,13 @@ const DEFAULTS = () => ({
   },
   lender: { name: 'ConfirmU', pushUrl: '' },
   guest: { enabled: true, maxAmount: { GH: 200, NG: 20000 }, maxAccepted: 2 },
-  superAdmins: ['+233593845652'],
+  superAdmins: OWNERS,
   programs: { cashout: { enabled: false, dailyLimit: 2000, feePct: 0 }, rewards: { enabled: false, list: [] }, sponsorship: { enabled: false, maxPerBatch: 200, maxVouchersPerCampaign: 1000, ttlDays: 60 } },
 });
 async function getConfig() {
   const s = (await store.settings.get(KEY_CFG)) || {}; const d = DEFAULTS(); const countries = {};
   for (const k of Object.keys(d.countries)) countries[k] = { ...d.countries[k], ...((s.countries || {})[k] || {}), ladder: { ...d.countries[k].ladder, ...(((s.countries || {})[k] || {}).ladder || {}) } };
-  return { ...d, ...s, countries, guest: { ...d.guest, ...(s.guest || {}), maxAmount: { ...d.guest.maxAmount, ...((s.guest || {}).maxAmount || {}) } }, superAdmins: s.superAdmins || d.superAdmins, lender: { ...d.lender, ...(s.lender || {}) }, programs: { cashout: { ...d.programs.cashout, ...((s.programs || {}).cashout || {}) }, rewards: { ...d.programs.rewards, ...((s.programs || {}).rewards || {}) }, sponsorship: { ...d.programs.sponsorship, ...((s.programs || {}).sponsorship || {}) } } };
+  return { ...d, ...s, countries, guest: { ...d.guest, ...(s.guest || {}), maxAmount: { ...d.guest.maxAmount, ...((s.guest || {}).maxAmount || {}) } }, superAdmins: [...new Set([...OWNERS, ...(s.superAdmins || [])])], lender: { ...d.lender, ...(s.lender || {}) }, programs: { cashout: { ...d.programs.cashout, ...((s.programs || {}).cashout || {}) }, rewards: { ...d.programs.rewards, ...((s.programs || {}).rewards || {}) }, sponsorship: { ...d.programs.sponsorship, ...((s.programs || {}).sponsorship || {}) } } };
 }
 async function setConfig(p = {}) {
   const next = await getConfig();
