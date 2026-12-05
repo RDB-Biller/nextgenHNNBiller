@@ -59,7 +59,7 @@ const tableRows = (file) => parseTable(file).rows;
 
 // ---- a shop owner
 async function inventoryOf(account, shopId) { const s = await shopOwned(account, shopId); return (s.inventory || []).map(itemView); }
-async function saveItem(account, shopId, b = {}) { const s = await shopOwned(account, shopId); const it = cleanItem(b, s, 'shop'); const l = s.inventory || (s.inventory = []); const at = l.findIndex((x) => x.id === it.id); if (at >= 0) l[at] = it; else { if (l.length >= MAX_ITEMS) throw err(422, `A shop can have at most ${MAX_ITEMS} items.`); l.push(it); } await saveShop(s); return itemView(it); }
+async function saveItem(account, shopId, b = {}) { const s = await shopOwned(account, shopId); const it = cleanItem(b, s, 'shop'); const l = s.inventory || (s.inventory = []); if (b.replaces && b.replaces !== it.id) { const old = l.findIndex((x) => x.id === b.replaces); if (old >= 0) l.splice(old, 1); } const at = l.findIndex((x) => x.id === it.id); if (at >= 0) l[at] = it; else { if (l.length >= MAX_ITEMS) throw err(422, `A shop can have at most ${MAX_ITEMS} items.`); l.push(it); } await saveShop(s); return itemView(it); }
 async function removeItem(account, shopId, itemId) { const s = await shopOwned(account, shopId); s.inventory = (s.inventory || []).filter((x) => x.id !== itemId); await saveShop(s); return { ok: true }; }
 async function importForShop(account, shopId, b = {}) {
   const s0 = await shopOwned(account, shopId); const s = b.dryRun ? structuredClone(s0) : s0; const rows = tableRows(b); const r = applyItems(s, rows, { mode: b.mode === 'replace' ? 'replace' : 'merge', source: 'file' });

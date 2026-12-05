@@ -52,5 +52,13 @@ const last = (to) => [...sms].reverse().find((s) => s.to === to);
   ok((await k.myVouchers(kofi)).some((v) => v.id === r.offer.id && v.status === 'offered'), 'the customer receives it as an offer to accept, decline or ask a sponsor');
   const b2 = await bk.create(kofi, { shop: shop.code, items: [{ inventoryId: look.items[1].id, qty: 1 }] }); await bk.decline(efua, shop.id, b2.id, { reason: 'Out of stock' });
   ok((await bk.mine(kofi)).find((x) => x.id === b2.id).status === 'declined' && /Out of stock/.test(last(kofi.phone).message), 'a shop can decline a basket with a reason');
+  // edit items and shop details
+  const inv = require('../src/services/kostomaInventory'); const list0 = await inv.inventoryOf(efua, shop.id); const rice = list0.find((x) => x.name === 'Rice 5kg');
+  await inv.saveItem(efua, shop.id, { name: 'Rice 4.5kg', price: 58, category: 'food', replaces: rice.id }); const list1 = await inv.inventoryOf(efua, shop.id);
+  ok(list1.some((x) => x.name === 'Rice 4.5kg' && x.price === 58) && !list1.some((x) => x.id === rice.id), 'a shop can edit an item (rename and reprice)');
+  await k.setConfig({ shopApproval: 'manual' });
+  const up = await k.updateShop(efua, shop.id, { name: 'Efua Provisions', area: 'Kasoa' }); ok(up.name === 'Efua Provisions' && up.status === 'active', 'a shop can update its name and area');
+  const up2 = await k.updateShop(efua, shop.id, { wallet: { number: '0244880099', name: 'Efua M' } }); ok(up2.status === 'pending' && /approval/.test(up2.note) && /wallet/.test(last(efua.phone).message), 'a new wallet sends the shop back for approval and the owner is warned');
+  let ee = await rej(k.updateShop(kofi, shop.id, { name: 'Hijack' })); ok(ee && ee.status === 404, 'only the owner can update the shop');
   console.log(`\n${a} checks`); process.exit(process.exitCode || 0);
 })().catch((x) => { console.error(x); process.exit(1); });

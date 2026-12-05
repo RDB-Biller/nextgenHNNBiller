@@ -39,6 +39,7 @@ api.post('/vouchers/:id/dispute', limiter(5, 60000), authed(async (req, res, a) 
 // retailer side
 api.get('/shops', authed(async (_q, res, a) => res.json({ result: await kostoma.myShops(a) })));
 api.post('/shops', limiter(10, 60000), authed(async (req, res, a) => res.status(201).json({ result: await kostoma.createShop(a, req.body || {}) })));
+api.put('/shops/:id', limiter(10, 60000), authed(async (req, res, a) => res.json({ result: await kostoma.updateShop(a, req.params.id, req.body || {}) })));
 api.put('/shops/:id/options', authed(async (req, res, a) => res.json({ result: await kostoma.setShopOptions(a, req.params.id, req.body || {}) })));
 api.get('/shops/:id/vouchers', authed(async (req, res, a) => res.json({ result: await kostoma.shopVouchers(a, req.params.id) })));
 api.get('/shops/:id/inventory', authed(async (req, res, a) => res.json({ result: await inventory.inventoryOf(a, req.params.id) })));

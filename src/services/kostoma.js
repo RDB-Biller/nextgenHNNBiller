@@ -162,6 +162,27 @@ async function createShop(account, b = {}) {
   s.inventory = []; let seeded = null; if (Array.isArray(b.items) && b.items.length) seeded = await require('./kostomaInventory').seedShop(s, b.items);
   await saveShop(s); return { ...shopView(s), groups: await require('./kostomaGroups').groupsOf(s.groups), ...(seeded ? { itemsAdded: seeded.added, itemsSkipped: seeded.skipped } : {}) };
 }
+/** The owner updates the shop's details. A new wallet number sends a manually approved shop back for approval, because it is where the money goes. */
+async function updateShop(account, id, b = {}) {
+  const s = await shopOwned(account, id); const cfg = await getConfig(); const before = { name: s.name, area: s.area, wallet: { ...s.wallet } };
+  if (b.name !== undefined) { const n = String(b.name).trim(); if (n.length < 2 || n.length > 60) throw err(422, 'Enter the shop name.'); s.name = n; }
+  if (b.area !== undefined) s.area = String(b.area).trim().slice(0, 80);
+  if (b.kind !== undefined) { s.kind = b.kind === 'pharmacy' ? 'pharmacy' : 'store'; }
+  if (b.licence !== undefined) s.licence = String(b.licence).trim().slice(0, 40);
+  if (s.kind === 'pharmacy' && (s.licence || '').length < 3) throw err(422, 'Enter your pharmacy licence or registration number.');
+  let walletChanged = false;
+  if (b.wallet) {
+    const num = b.wallet.number !== undefined && !String(b.wallet.number).includes('•') ? dial(b.wallet.number) : s.wallet.number; if (!validPhone(num)) throw err(422, 'Enter the shop\'s mobile money number.');
+    const wname = b.wallet.name !== undefined ? String(b.wallet.name).trim() : s.wallet.name; if (wname.length < 2) throw err(422, 'Enter the name registered on that wallet.');
+    const prov = b.wallet.provider !== undefined ? String(b.wallet.provider).slice(0, 20) : s.wallet.provider;
+    walletChanged = num !== s.wallet.number || wname !== s.wallet.name || prov !== s.wallet.provider; s.wallet = { ...s.wallet, number: num, name: wname, provider: prov };
+  }
+  (s.changes = s.changes || []).push({ at: now(), by: String(account._id), before, walletChanged });
+  let note = 'Saved.';
+  if (walletChanged && cfg.shopApproval === 'manual' && s.status === 'active') { s.status = 'pending'; note = 'Saved. Because the wallet changed, the shop waits for approval again before new vouchers.'; }
+  await saveShop(s); if (walletChanged && s.ownerPhone) await tell(s.ownerPhone, 'Kostoma', `The payment wallet for ${s.name} was changed to ${s.wallet.provider} ${mask(s.wallet.number)}. If this was not you, contact HNN now.`);
+  return { ...shopView(s), note };
+}
 async function myShops(account) { const all = await allOf(SHOP); for (const s of all) await claimIfOwner(s, account); const G = require('./kostomaGroups'); return Promise.all(all.filter((s) => s.ownerId === String(account._id)).map(async (s) => ({ ...shopView(s), groups: await G.groupsOf(s.groups) }))); }
 async function setShopOptions(account, id, b = {}) {
   const s = await shopOwned(account, id); const cfg = await getConfig();
@@ -415,5 +436,5 @@ async function sweep() {
   return { expired, reversed };
 }
 
-module.exports = { acceptByPhone, guestView, guestCode, guestAccept, guestDecline, guestRelease, setSuperAdmin, _internal: { shopCode, itemRule, PHARMACY_ONLY, err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first }, CATEGORIES, getConfig, setConfig, rotateSecret, checkSecret, hookUrls, catalogue, createShop, myShops, setShopOptions, approveShop, createOffer, myVouchers, getMine, shopVouchers, getShopVoucher, cancelOffer, accept, declineOffer,
+module.exports = { updateShop, acceptByPhone, guestView, guestCode, guestAccept, guestDecline, guestRelease, setSuperAdmin, _internal: { shopCode, itemRule, PHARMACY_ONLY, err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first }, CATEGORIES, getConfig, setConfig, rotateSecret, checkSecret, hookUrls, catalogue, createShop, myShops, setShopOptions, approveShop, createOffer, myVouchers, getMine, shopVouchers, getShopVoucher, cancelOffer, accept, declineOffer,
   recordDecision, recordFunded, recordRepayment, packetByNo, release, handover, dispute, rewardsOf, cashoutRequest, cashoutConfirm, listAll, adminGet, adminShops, simulate, sweep, _setPostImplForTests };
