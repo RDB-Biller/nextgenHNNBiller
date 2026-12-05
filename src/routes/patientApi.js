@@ -52,6 +52,8 @@ r.patch('/patient/verify_email', limiter(10, 60000), authed(async (req, res, a) 
 r.patch('/patient/add_phone', limiter(10, 60000), authed(async (req, res, a) => res.json({ result: await accounts.addPhone(a, req.body || {}) })));
 r.patch('/patient/change_phone', limiter(8, 60000), authed(async (req, res, a) => res.json({ result: await accounts.changePhone(a, req.body || {}) })));
 r.patch('/patient/change_phone_by_login', limiter(8, 60000), wrap(async (req, res) => res.json({ result: await accounts.changePhoneByLogin(req.body || {}) })));
+r.post('/patient/quick_access', limiter(10, 60000), wrap(async (req, res) => res.json({ result: await accounts.quickAccess(req.body || {}) })));
+r.post('/patient/complete_account', limiter(10, 60000), authed(async (req, res, a) => res.json({ result: await accounts.completeQuick(a, req.body || {}) })));
 r.patch('/patient/verify_phone', limiter(10, 60000), wrap(async (req, res) => res.json({ result: await accounts.verifyPhone(req.body || {}) })));
 const sendCode = limiter(5, 60000);
 r.post('/patient/send_verification_code', sendCode, wrap(async (req, res) => res.json(await savings.startVerification(req.body?.phone, { lang: req.body?.lang }))));

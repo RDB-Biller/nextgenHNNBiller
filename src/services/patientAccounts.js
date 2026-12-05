@@ -195,6 +195,37 @@ async function resetPassword(code, { password } = {}) {
 }
 
 /** The app verifies the code with POST /savings/api/verify/check first, then presents the signed receipt here. */
+/**
+ * Quick access (Kostoma "Try it with your number"): a mobile number proved by an SMS code opens a light account with
+ * no name or password, so people can look around before signing up. An existing full account must sign in normally.
+ * Apps treat light accounts like first-time customers (their own limits apply); completeQuick turns one into a full account.
+ */
+async function quickAccess({ phone, verifiedAt, receipt, source } = {}) {
+  const p = dial(phone); if (!validPhone(p)) throw err(422, 'Please enter a valid phone number');
+  const fresh = verifiedAt && Date.now() - new Date(verifiedAt).getTime() < 15 * 60000;
+  if (!fresh || !(await savings.checkReceipt({ phone: p, verifiedAt, receipt }))) throw err(401, 'Phone verification could not be confirmed');
+  let a = await byPhone(p); let created = false;
+  if (a && !a.quick) throw err(409, 'You already have an account with this number. Sign in with your password.');
+  if (!a) {
+    a = { _id: `pt_${crypto.randomBytes(9).toString('hex')}`, first_name: '', last_name: '', quick: true, quickSource: source || null, phone: p, phoneVerified: true, phoneVerifiedAt: iso(), passwordHash: null, emailVerified: false, createdAt: iso(), budgets: [], vitals: [] };
+    await notify(a, { title: 'Welcome', message: 'You are in with your mobile number. Finish your account any time with your name and a password to raise your limits.', kind: 'welcome' });
+    await store.settings.set(phoneKey(p), { id: a._id }); created = true;
+  } else { a.phoneVerifiedAt = iso(); }
+  if (await require('./accountControl').isDisabled('patient', a._id)) throw err(403, 'This account has been deactivated. Please contact support.');
+  await save(a); const s = await session(a); return { ...s, quickNew: created };
+}
+async function completeQuick(a, { first_name, last_name, password, email: em, language } = {}) {
+  if (!a.quick) throw err(409, 'Your account is already complete.');
+  if (!String(first_name || '').trim() || !String(last_name || '').trim()) throw err(422, 'Please enter your first and last name');
+  if (String(password || '').length < 6) throw err(422, 'Your password must be at least 6 characters');
+  const e = String(em || '').trim() ? normEmail(em) : '';
+  if (e && !email.isEmail(e)) throw err(422, 'Please enter a valid email address');
+  if (e && (await byEmail(e))) throw err(409, 'An account with this email address already exists.');
+  a.first_name = String(first_name).trim().slice(0, 80); a.last_name = String(last_name).trim().slice(0, 80); a.passwordHash = hashPassword(password);
+  if (e) { a.email = e; a.emailLogin = true; await store.settings.set(emailKey(e), { id: a._id }); }
+  if (language && i18n.isKnown(language)) a.language = i18n.normalise(language);
+  a.quick = false; a.completedAt = iso(); await save(a); return session(a);
+}
 async function verifyPhone({ phone, verifiedAt, receipt } = {}) {
   const a = await byPhone(phone);
   if (!a) throw err(404, 'No account for that phone number');
@@ -445,6 +476,6 @@ async function deleteFile(a, id) {
 
 /** Add an in-app notification for the account that owns this phone (no-op when there is none). */
 async function notifyPhone(phoneRaw, payload) { const a = await byPhone(phoneRaw); if (!a) return false; await notify(a, payload); await save(a); return true; }
-module.exports = { changePhone, changePhoneByLogin, authConfig, setAuthConfig, byEmail, startEmailVerification, verifyEmail, addPhone, notifyPhone, register, login, authenticate, publicUser, updateProfile, changePassword, forgotPassword, resetPassword, verifyPhone, addBudget, listBudgets, addVital, listVitals, byPhone, verifyToken,
+module.exports = { quickAccess, completeQuick, changePhone, changePhoneByLogin, authConfig, setAuthConfig, byEmail, startEmailVerification, verifyEmail, addPhone, notifyPhone, register, login, authenticate, publicUser, updateProfile, changePassword, forgotPassword, resetPassword, verifyPhone, addBudget, listBudgets, addVital, listVitals, byPhone, verifyToken,
   notify, listNotifications, readNotification, addAppointment, updateAppointment, deleteAppointment, listAppointments, getAppointment, runAppointmentReminders,
   addFile, listFiles, getFile, updateFile, deleteFile };

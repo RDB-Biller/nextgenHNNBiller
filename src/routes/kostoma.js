@@ -50,6 +50,7 @@ api.get('/shops/:id/inventory', authed(async (req, res, a) => res.json({ result:
 api.post('/shops/:id/inventory', limiter(60, 60000), authed(async (req, res, a) => res.status(201).json({ result: await inventory.saveItem(a, req.params.id, req.body || {}) })));
 api.delete('/shops/:id/inventory/:itemId', authed(async (req, res, a) => res.json({ result: await inventory.removeItem(a, req.params.id, req.params.itemId) })));
 api.delete('/shops/:id/inventory', authed(async (req, res, a) => res.json({ result: await inventory.clearForShop(a, req.params.id) })));
+api.post('/demo', limiter(6, 60000), authed(async (_req, res, a) => res.json({ result: await kostoma.demoFor(a) })));
 api.get('/shops/:id/pay-options', authed(async (req, res, a) => res.json({ result: await kostoma.payOptions(a, req.params.id) })));
 api.post('/shops/:id/inventory/import', limiter(10, 60000), authed(async (req, res, a) => res.json({ result: await inventory.importForShop(a, req.params.id, req.body || {}) })));
 // offers opened from the text message: the token in the link is the credential to look; accepting needs a texted code

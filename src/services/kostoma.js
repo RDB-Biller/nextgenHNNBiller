@@ -151,6 +151,7 @@ async function catalogue(phone) {
 // ------------------------------------------------------------------ shops (retailers)
 async function createShop(account, b = {}) {
   const cfg = await getConfig(); if (!cfg.enabled) throw err(404, 'Kostoma is not open yet.');
+  if (account.quick) throw err(403, 'Finish your account (your name and a password) before you open a shop.');
   const name = String(b.name || '').trim(); if (name.length < 2 || name.length > 60) throw err(422, 'Enter the shop name.');
   const country = String(b.country || 'GH').toUpperCase(); if (!cfg.countries[country]) throw err(422, 'Choose Ghana or Nigeria.');
   const kind = b.kind === 'pharmacy' ? 'pharmacy' : 'store'; const licence = String(b.licence || '').trim().slice(0, 40); if (kind === 'pharmacy' && licence.length < 3) throw err(422, 'Enter your pharmacy licence or registration number.');
@@ -273,7 +274,7 @@ const ownV = async (account, id) => { const v = await store.settings.get(VCH + i
 const shopV = async (account, id) => { const v = await store.settings.get(VCH + id); if (!v) throw err(404, 'voucher_not_found'); await shopOwned(account, v.shop.id); return v; };
 /** The customer's view plus the payment and credit partners they may use on this offer (Master Control decides; a preview link can show more). */
 async function withPartners(v, pv) { const view = customerView(v); const o = await require('./payPartners').options(v, pv).catch(() => null); if (o) view.partners = o; return view; }
-async function myVouchers(account) { return Promise.all((await vouchersOfCustomer(account.phone)).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).map((v) => withPartners(v))); }
+async function myVouchers(account) { return Promise.all((await allOf(VCH)).filter((v) => v.customer.phone === account.phone).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).map((v) => withPartners(v))); }
 async function getMine(account, id) { return withPartners(await ownV(account, id)); }
 async function shopVouchers(account, shopId) { await shopOwned(account, shopId); return (await allOf(VCH)).filter((v) => v.shop.id === shopId).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).map(shopSideView); }
 async function getShopVoucher(account, id) { return shopSideView(await shopV(account, id)); }
@@ -291,6 +292,8 @@ async function accept(account, id, { agree, auto, ip, lender, pv } = {}) {
   if (v.status !== 'offered') throw err(409, 'This voucher is not waiting for you.'); if (Date.now() > Date.parse(v.expiresAt)) { v.status = 'expired'; addEvent(v, 'expired'); await saveV(v); throw err(410, 'This offer expired.'); }
   if (!agree || agree === 'false') throw err(422, 'Please agree to continue.');
   if (cfg.requireVerifiedPhone && !account.phoneVerified && !account.phone_verified) throw err(403, 'Please verify your phone number first.');
+  // Light accounts (signed in with an SMS code only) stay within the first-time limits, like customers on an SMS link.
+  if (account.quick && !v.demo) { const g = guestRoom(await vouchersOfCustomer(v.customer.phone), v, cfg); if (!g.ok) throw err(403, g.reason.replace(/Create a free account/g, 'Finish your account').replace('need a free account', 'need a full account')); v.guest = true; }
   if (lender && lender !== 'default') { const ch = await require('./payPartners').creditChoice(v, String(lender), pv); v.lender = ch.name; v.lenderPartner = ch.id; v.ratePct = ch.ratePct; v.interest = ch.interest; v.totalRepay = ch.totalRepay; v.tenorDays = ch.tenorDays; }
   if (v.gateway) v.gateway = null;
   const c = cfg.countries[v.country]; const wantsAuto = !!auto && auto !== 'false'; if (wantsAuto && !(c.autoAllowed && c.termination === 'auto')) throw err(422, 'Automatic payment to the shop is not available yet. You will approve it yourself.');
@@ -309,7 +312,7 @@ async function accept(account, id, { agree, auto, ip, lender, pv } = {}) {
   return customerView(v);
 }
 /** Where lender messages go: the credit partner the customer chose, or the standard Kostoma lender. */
-async function lenderOf(v, cfg) { const t = await require('./payPartners').lenderTarget(v); if (t) return { pushUrl: t.pushUrl, signingSecret: t.signingSecret, simulate: t.connection === 'simulate', autoApprove: t.autoApprove }; return { pushUrl: (cfg || await getConfig()).lender.pushUrl, signingSecret: null, simulate: false, autoApprove: false }; }
+async function lenderOf(v, cfg) { if (v.demo) return { pushUrl: '', signingSecret: null, simulate: true, autoApprove: true }; const t = await require('./payPartners').lenderTarget(v); if (t) return { pushUrl: t.pushUrl, signingSecret: t.signingSecret, simulate: t.connection === 'simulate', autoApprove: t.autoApprove }; return { pushUrl: (cfg || await getConfig()).lender.pushUrl, signingSecret: null, simulate: false, autoApprove: false }; }
 async function signed(target, body) { return { 'x-kostoma-signature': `sha256=${crypto.createHmac('sha256', target.signingSecret || await secret()).update(JSON.stringify(body)).digest('hex')}` }; }
 async function declineOffer(account, id) { const v = await ownV(account, id); if (v.status !== 'offered') throw err(409, 'This voucher is not waiting for you.'); v.status = 'declined'; v.declineReason = 'customer'; addEvent(v, 'declined_by_customer'); await saveV(v); return customerView(v); }
 
@@ -352,6 +355,7 @@ const METHODS = ['momo', 'cash'];
 async function claimPaid(v, method, via) {
   if (!METHODS.includes(method)) throw err(422, 'Choose mobile money or cash.');
   if (!['offered', 'payment_claimed'].includes(v.status)) throw err(409, 'This offer can no longer be paid directly.');
+  if (v.demo) { await markPaid(v, { method, claimedAt: now(), confirmedAt: now(), via }, 'paid_direct', `Demo: HNN demo shop confirmed your ${method === 'cash' ? 'cash' : 'mobile money'} payment for ${v.voucherNo}. No real money moved.`); return v; }
   v.status = 'payment_claimed'; v.payment = { method, claimedAt: now(), via }; addEvent(v, 'payment_claimed', method); await saveV(v);
   if (v.shop.ownerPhone) await tell(v.shop.ownerPhone, 'Kostoma', `${first(v.customer.name) || mask(v.customer.phone)} says they paid ${v.currency} ${v.amount.toFixed(2)} ${method === 'cash' ? 'in cash' : 'by mobile money'} for ${v.voucherNo}. Check it, then mark it paid in My shop.`, v.voucherNo);
   return v;
@@ -396,6 +400,8 @@ async function createDemoOffer(phone, days = 7) {
   const v = { id: rid('kv'), voucherNo: no, status: 'offered', demo: true, shop: { id: shop.id, name: shop.name, ownerPhone: null, wallet: { ...shop.wallet } }, country: 'GH', currency: c.currency, customer: { phone, name: '' }, items, amount, tenorDays: terms.tenorDays, ratePct: terms.ratePct, interest: terms.interest, totalRepay: terms.totalRepay, lender: cfg.lender.name, autoOffered: false, expiresAt: new Date(Date.now() + days * 86400000).toISOString(), repayments: [], history: [], createdAt: now() };
   v.viewToken = crypto.randomBytes(12).toString('base64url'); addEvent(v, 'offered', 'demo for a partner preview'); await saveV(v); await store.settings.set(NO + no, { id: v.id }); await store.settings.set(VTOK + v.viewToken, v.id); return v;
 }
+/** A demo offer to try (quick access and anyone who asks): one open demo per number at a time. */
+async function demoFor(account) { const open = (await allOf(VCH)).find((v) => v.demo && v.customer.phone === account.phone && ['offered', 'submitted', 'funded', 'payment_claimed'].includes(v.status)); const v = open || await createDemoOffer(account.phone, 7); return withPartners(v); }
 async function voucherById(id) { const v = await store.settings.get(VCH + id); if (!v) throw err(404, 'voucher_not_found'); return v; }
 async function voucherByNo(no) { const r = await store.settings.get(NO + String(no || '').toUpperCase()); const v = r && await store.settings.get(VCH + r.id); if (!v) throw err(404, `No offer with number ${no}.`); return v; }
 async function setSuperAdmin(phone, on, shopId) { const cfg = await getConfig(); if (shopId) { const sh = await store.settings.get(SHOP + shopId); if (!sh) throw err(404, 'shop_not_found'); phone = sh.ownerPhone || sh.claimPhone; } const ph = dial(phone); if (!validPhone(ph)) throw err(422, 'Enter a valid phone number.'); const list = new Set(cfg.superAdmins || []); if (on) list.add(ph); else list.delete(ph); await setConfig({ superAdmins: [...list] }); return { superAdmins: [...list] }; }
@@ -521,5 +527,5 @@ async function sweep() {
   return { expired, reversed };
 }
 
-module.exports = { payOptions, adminShop, adminUpdateShop, gateway, guestGateway, gatewayUpdate, gatewayPaid, createDemoOffer, voucherById, voucherByNo, appUrl, consentFor: (v) => consentText(v, false), payDirect, guestPayDirect, payDirectByPhone, undoClaim, shopMarkPaid, updateShop, acceptByPhone, guestView, guestCode, guestAccept, guestDecline, guestRelease, setSuperAdmin, _internal: { shopCode, itemRule, PHARMACY_ONLY, err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first }, CATEGORIES, getConfig, setConfig, rotateSecret, checkSecret, hookUrls, catalogue, createShop, myShops, setShopOptions, approveShop, createOffer, myVouchers, getMine, shopVouchers, getShopVoucher, cancelOffer, accept, declineOffer,
+module.exports = { demoFor, payOptions, adminShop, adminUpdateShop, gateway, guestGateway, gatewayUpdate, gatewayPaid, createDemoOffer, voucherById, voucherByNo, appUrl, consentFor: (v) => consentText(v, false), payDirect, guestPayDirect, payDirectByPhone, undoClaim, shopMarkPaid, updateShop, acceptByPhone, guestView, guestCode, guestAccept, guestDecline, guestRelease, setSuperAdmin, _internal: { shopCode, itemRule, PHARMACY_ONLY, err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first }, CATEGORIES, getConfig, setConfig, rotateSecret, checkSecret, hookUrls, catalogue, createShop, myShops, setShopOptions, approveShop, createOffer, myVouchers, getMine, shopVouchers, getShopVoucher, cancelOffer, accept, declineOffer,
   recordDecision, recordFunded, recordRepayment, packetByNo, release, handover, dispute, rewardsOf, cashoutRequest, cashoutConfirm, listAll, adminGet, adminShops, simulate, sweep, _setPostImplForTests };
