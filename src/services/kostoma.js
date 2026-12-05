@@ -126,7 +126,8 @@ const saveV = (v) => store.settings.set(VCH + v.id, v);
 const saveShop = (s) => store.settings.set(SHOP + s.id, s);
 async function allOf(prefix) { const out = []; for (const k of await store.settings.keys(prefix)) { const x = await store.settings.get(k); if (x) out.push(x); } return out; }
 async function tell(phone, title, message, ref) { await accounts.notifyPhone(phone, { title, message, kind: 'kostoma', ref }).catch(() => {}); await sms(phone, `${title}: ${message}`); }
-async function vouchersOfCustomer(phone) { return (await allOf(VCH)).filter((v) => v.customer.phone === phone); }
+// Demo offers (made for partner preview links) never count towards a customer's limits or list.
+async function vouchersOfCustomer(phone) { return (await allOf(VCH)).filter((v) => v.customer.phone === phone && !v.demo); }
 function passportOf(vs, cc, cfg) {
   const repaid = vs.filter((v) => v.status === 'closed').length; const defaults = vs.filter((v) => v.status === 'defaulted').length; const c = cfg.countries[cc];
   const level = defaults > 0 ? 'new' : repaid >= 3 ? 'preferred' : repaid >= 1 ? 'trusted' : 'new';
@@ -234,23 +235,26 @@ async function createOffer(account, b = {}) {
 }
 function shopSideView(v) { return { payment: v.payment || null, ratePct: v.ratePct || null, interest: v.interest || null, totalRepay: v.totalRepay || null, tenorDays: v.tenorDays, id: v.id, voucherNo: v.voucherNo, status: v.status, shop: v.shop.name, customer: { name: v.customer.name, phone: mask(v.customer.phone) }, items: v.items, amount: v.amount, currency: v.currency, termination: v.termination || null, expiresAt: v.expiresAt, history: v.history, nextStep: shopNext(v), createdAt: v.createdAt }; }
 function shopNext(v) {
-  return { payment_claimed: `The customer says they paid by ${v.payment && v.payment.method === 'cash' ? 'cash' : 'mobile money'}. Check you received it, then mark it paid.`, paid: `Paid ${v.payment && v.payment.method === 'cash' ? 'in cash' : 'by mobile money'}.`, offered: 'Waiting for the customer to choose: credit, mobile money or cash.', accepted: 'Waiting for the lender.', submitted: 'Waiting for the lender.', approved: 'The lender approved. Waiting for the funds to reach the customer\'s wallet.',
+  return { payment_claimed: `The customer says they paid by ${v.payment && v.payment.method === 'cash' ? 'cash' : 'mobile money'}. Check you received it, then mark it paid.`, paid: `Paid ${v.payment && v.payment.method === 'cash' ? 'in cash' : 'by mobile money'}${v.payment && v.payment.gateway ? ` through ${v.payment.via} (reference ${v.payment.reference})` : ''}.`, offered: 'Waiting for the customer to choose: credit, mobile money or cash.', accepted: 'Waiting for the lender.', submitted: 'Waiting for the lender.', approved: 'The lender approved. Waiting for the funds to reach the customer\'s wallet.',
     funded: v.termination === 'auto' ? 'Funds are locked in the customer\'s wallet. Hand over the goods, then press "Goods handed over".' : 'Funds are locked in the customer\'s wallet. Hand over the goods; the customer then approves your payment.',
     released: 'You have been paid to your merchant wallet.', closed: 'Repaid. Thank you.', declined: 'The lender declined.', cancelled: 'Cancelled.', expired: 'Expired.', reversed: 'The customer did not approve in time. The loan was returned.', defaulted: 'Not repaid.', disputed: 'The customer raised a problem. It is under review.' }[v.status] || '';
 }
+const lenderName = (v) => (typeof v.lender === 'string' ? v.lender : (v.lender && v.lender.name) || null);
 function customerView(v) {
-  return { payDirect: ['offered', 'payment_claimed'].includes(v.status) ? { wallet: { provider: v.shop.wallet.provider, number: v.shop.wallet.number, name: v.shop.wallet.name }, amount: v.amount, reference: v.voucherNo } : null, payment: v.payment || null, ratePct: v.ratePct || null, interest: v.interest || null, totalRepay: v.totalRepay || null, id: v.id, voucherNo: v.voucherNo, status: v.status, shop: v.shop.name, shopWallet: { provider: v.shop.wallet.provider, number: mask(v.shop.wallet.number), name: v.shop.wallet.name }, items: v.items, amount: v.amount, currency: v.currency, tenorDays: v.tenorDays, termination: v.termination || null,
+  return { lenderPartner: v.lenderPartner || null, lenderName: v.lenderPartner ? lenderName(v) : null, demo: !!v.demo, gateway: v.status === 'offered' && v.gateway ? { partner: v.gateway.partner, name: v.gateway.name, status: v.gateway.status, message: v.gateway.message, phone: v.gateway.phone, simulated: v.gateway.simulated } : null, payDirect: ['offered', 'payment_claimed'].includes(v.status) ? { wallet: { provider: v.shop.wallet.provider, number: v.shop.wallet.number, name: v.shop.wallet.name }, amount: v.amount, reference: v.voucherNo } : null, payment: v.payment || null, ratePct: v.ratePct || null, interest: v.interest || null, totalRepay: v.totalRepay || null, id: v.id, voucherNo: v.voucherNo, status: v.status, shop: v.shop.name, shopWallet: { provider: v.shop.wallet.provider, number: mask(v.shop.wallet.number), name: v.shop.wallet.name }, items: v.items, amount: v.amount, currency: v.currency, tenorDays: v.tenorDays, termination: v.termination || null,
     consentText: v.status === 'offered' ? consentText(v, false) : (v.consent && v.consent.text) || null, autoText: v.status === 'offered' && v.autoOffered ? consentText(v, true) : null, expiresAt: v.expiresAt, locked: v.status === 'funded' ? { destination: v.shop.name, purpose: [...new Set(v.items.map((i) => CATEGORIES[i.category]))] } : null,
     repayments: v.repayments, history: v.history, createdAt: v.createdAt, nextStep: customerNext(v) };
 }
 function customerNext(v) {
-  return { payment_claimed: `Waiting for ${v.shop.name} to confirm your ${v.payment && v.payment.method === 'cash' ? 'cash' : 'mobile money'} payment.`, paid: `Paid${v.payment && v.payment.method === 'cash' ? ' in cash' : ' by mobile money'}. No loan.`, offered: 'Choose how to pay: on credit, by mobile money or in cash.', accepted: 'The lender is checking your request.', submitted: 'The lender is checking your request.', approved: 'Approved. The loan is on its way to your wallet.',
+  return { payment_claimed: `Waiting for ${v.shop.name} to confirm your ${v.payment && v.payment.method === 'cash' ? 'cash' : 'mobile money'} payment.`, paid: `Paid${v.payment && v.payment.method === 'cash' ? ' in cash' : ' by mobile money'}${v.payment && v.payment.gateway ? ` through ${v.payment.via}` : ''}. No loan.`, offered: 'Choose how to pay: on credit, by mobile money or in cash.', accepted: 'The lender is checking your request.', submitted: 'The lender is checking your request.', approved: 'Approved. The loan is on its way to your wallet.',
     funded: v.termination === 'auto' ? 'The loan is locked in your wallet for this shop. It is paid to the shop when the shop confirms hand-over.' : 'Collect your goods, then approve the payment to the shop with your release code.', released: 'The shop has been paid. Repay on time to raise your limit.', closed: 'Fully repaid. Your limit may now be higher.', declined: 'The lender declined this request.', cancelled: 'Cancelled.', expired: 'This offer expired.', reversed: 'You did not approve in time, so the loan was returned.', defaulted: 'This voucher was not repaid.', disputed: 'Your problem is being reviewed.' }[v.status] || '';
 }
 const ownV = async (account, id) => { const v = await store.settings.get(VCH + id); if (!v || v.customer.phone !== account.phone) throw err(404, 'voucher_not_found'); return v; };
 const shopV = async (account, id) => { const v = await store.settings.get(VCH + id); if (!v) throw err(404, 'voucher_not_found'); await shopOwned(account, v.shop.id); return v; };
-async function myVouchers(account) { return (await vouchersOfCustomer(account.phone)).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).map(customerView); }
-async function getMine(account, id) { return customerView(await ownV(account, id)); }
+/** The customer's view plus the payment and credit partners they may use on this offer (Master Control decides; a preview link can show more). */
+async function withPartners(v, pv) { const view = customerView(v); const o = await require('./payPartners').options(v, pv).catch(() => null); if (o) view.partners = o; return view; }
+async function myVouchers(account) { return Promise.all((await vouchersOfCustomer(account.phone)).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).map((v) => withPartners(v))); }
+async function getMine(account, id) { return withPartners(await ownV(account, id)); }
 async function shopVouchers(account, shopId) { await shopOwned(account, shopId); return (await allOf(VCH)).filter((v) => v.shop.id === shopId).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).map(shopSideView); }
 async function getShopVoucher(account, id) { return shopSideView(await shopV(account, id)); }
 async function cancelOffer(account, id) { const v = await shopV(account, id); if (v.status !== 'offered') throw err(409, 'Only an offer the customer has not accepted can be cancelled.'); v.status = 'cancelled'; addEvent(v, 'cancelled'); await saveV(v); return shopSideView(v); }
@@ -262,22 +266,31 @@ let _post = (url, body, headers) => new Promise((resolve, reject) => {
 });
 function _setPostImplForTests(fn) { _post = fn || _post; }
 function packet(v) { return { applicationNo: v.voucherNo, amount: v.amount, currency: v.currency, tenorDays: v.tenorDays, ratePct: v.ratePct || null, interest: v.interest || null, totalRepay: v.totalRepay || null, customer: { phone: v.customer.phone, name: v.customer.name }, merchant: { name: v.shop.name, wallet: v.shop.wallet.number, walletName: v.shop.wallet.name }, purpose: [...new Set(v.items.map((i) => CATEGORIES[i.category]))], items: v.items, destination: 'locked to merchant wallet', termination: v.termination, consent: v.consent && { at: v.consent.at, textVersion: v.consent.textVersion }, passport: v.passport }; }
-async function accept(account, id, { agree, auto, ip } = {}) {
+async function accept(account, id, { agree, auto, ip, lender, pv } = {}) {
   const v = await ownV(account, id); const cfg = await getConfig();
   if (v.status !== 'offered') throw err(409, 'This voucher is not waiting for you.'); if (Date.now() > Date.parse(v.expiresAt)) { v.status = 'expired'; addEvent(v, 'expired'); await saveV(v); throw err(410, 'This offer expired.'); }
   if (!agree || agree === 'false') throw err(422, 'Please agree to continue.');
   if (cfg.requireVerifiedPhone && !account.phoneVerified && !account.phone_verified) throw err(403, 'Please verify your phone number first.');
+  if (lender && lender !== 'default') { const ch = await require('./payPartners').creditChoice(v, String(lender), pv); v.lender = ch.name; v.lenderPartner = ch.id; v.ratePct = ch.ratePct; v.interest = ch.interest; v.totalRepay = ch.totalRepay; v.tenorDays = ch.tenorDays; }
+  if (v.gateway) v.gateway = null;
   const c = cfg.countries[v.country]; const wantsAuto = !!auto && auto !== 'false'; if (wantsAuto && !(c.autoAllowed && c.termination === 'auto')) throw err(422, 'Automatic payment to the shop is not available yet. You will approve it yourself.');
   v.termination = c.autoAllowed && c.termination === 'auto' ? (wantsAuto ? 'auto' : 'semi') : 'semi';
   v.consent = { at: now(), textVersion: TEXT_VERSION, text: consentText(v, v.termination === 'auto'), ipHash: sha(ip || '').slice(0, 16) };
   v.status = 'submitted'; v.passport = passportOf(await vouchersOfCustomer(v.customer.phone), v.country, cfg); addEvent(v, 'accepted'); addEvent(v, 'submitted'); v.lenderPush = { pushed: false };
-  if (cfg.lender.pushUrl) {
-    const body = { event: 'application', packet: packet(v), callbacks: await hookUrls() }; const sig = crypto.createHmac('sha256', await secret()).update(JSON.stringify(body)).digest('hex');
-    try { const r = await _post(cfg.lender.pushUrl, body, { 'x-kostoma-signature': `sha256=${sig}` }); v.lenderPush = { pushed: r.status >= 200 && r.status < 300, httpStatus: r.status, at: now() }; if (!v.lenderPush.pushed) addEvent(v, 'push_failed', String(r.status)); }
+  const target = await lenderOf(v, cfg);
+  if (target.pushUrl) {
+    const body = { event: 'application', packet: packet(v), callbacks: await hookUrls() };
+    try { const r = await _post(target.pushUrl, body, await signed(target, body)); v.lenderPush = { pushed: r.status >= 200 && r.status < 300, httpStatus: r.status, at: now() }; if (!v.lenderPush.pushed) addEvent(v, 'push_failed', String(r.status)); }
     catch (_e) { v.lenderPush = { pushed: false, error: 'unreachable', at: now() }; addEvent(v, 'push_failed', 'unreachable'); }
   }
-  await saveV(v); if (v.shop.ownerPhone) await tell(v.shop.ownerPhone, 'Kostoma', `${first(v.customer.name) || mask(v.customer.phone)} accepted voucher ${v.voucherNo}. Waiting for the lender.`, v.voucherNo); return customerView(v);
+  await saveV(v); if (v.shop.ownerPhone) await tell(v.shop.ownerPhone, 'Kostoma', `${first(v.customer.name) || mask(v.customer.phone)} accepted voucher ${v.voucherNo}. Waiting for ${v.lenderPartner ? v.lender : 'the lender'}.`, v.voucherNo);
+  // A credit partner in test mode decides at once, so a preview shows the whole journey (approval, funds locked, release code).
+  if (target.simulate && target.autoApprove) { await recordDecision({ applicationNo: v.voucherNo, decision: 'approved', reference: 'sim-partner' }); await recordFunded({ applicationNo: v.voucherNo, reference: 'sim-partner' }); return customerView(await store.settings.get(VCH + v.id)); }
+  return customerView(v);
 }
+/** Where lender messages go: the credit partner the customer chose, or the standard Kostoma lender. */
+async function lenderOf(v, cfg) { const t = await require('./payPartners').lenderTarget(v); if (t) return { pushUrl: t.pushUrl, signingSecret: t.signingSecret, simulate: t.connection === 'simulate', autoApprove: t.autoApprove }; return { pushUrl: (cfg || await getConfig()).lender.pushUrl, signingSecret: null, simulate: false, autoApprove: false }; }
+async function signed(target, body) { return { 'x-kostoma-signature': `sha256=${crypto.createHmac('sha256', target.signingSecret || await secret()).update(JSON.stringify(body)).digest('hex')}` }; }
 async function declineOffer(account, id) { const v = await ownV(account, id); if (v.status !== 'offered') throw err(409, 'This voucher is not waiting for you.'); v.status = 'declined'; v.declineReason = 'customer'; addEvent(v, 'declined_by_customer'); await saveV(v); return customerView(v); }
 
 // ------------------------------------------------------------------ offers opened from the text message (no account needed to look)
@@ -285,9 +298,9 @@ async function declineOffer(account, id) { const v = await ownV(account, id); if
 // phone. People without an account can accept up to a limit (amount and number), then they create a free account.
 const ussdHint = async () => { try { const u = await require('./ussdHub').getConfig(); return u.enabled && u.serviceCode && u.products.kostoma ? ` No data? Dial ${u.serviceCode}.` : ''; } catch (_e) { return ''; } };
 async function byViewToken(t) { const id = await store.settings.get(VTOK + String(t || '')); const v = id && await store.settings.get(VCH + id); if (!v) throw err(404, 'This link is not valid.'); return v; }
-async function guestView(t) {
+async function guestView(t, pv) {
   const v = await byViewToken(t); const cfg = await getConfig(); const acct = await accounts.byPhone(v.customer.phone).catch(() => null); const g = guestRoom(await vouchersOfCustomer(v.customer.phone), v, cfg);
-  return { ...customerView(v), phoneHint: mask(v.customer.phone), hasAccount: !!acct, guest: { allowed: !!acct || g.ok, reason: acct ? null : g.reason, maxAmount: g.maxAmount, maxAccepted: cfg.guest.maxAccepted } };
+  return { ...(await withPartners(v, pv)), phoneHint: mask(v.customer.phone), hasAccount: !!acct, guest: { allowed: !!acct || g.ok, reason: acct ? null : g.reason, maxAmount: g.maxAmount, maxAccepted: cfg.guest.maxAccepted } };
 }
 function guestRoom(all, v, cfg) {
   const maxAmount = (cfg.guest.maxAmount || {})[v.country] || 0; const used = all.filter((x) => x.guest && !['offered', 'declined', 'cancelled', 'expired'].includes(x.status)).length;
@@ -297,12 +310,12 @@ function guestRoom(all, v, cfg) {
   return { ok: true, maxAmount };
 }
 async function guestCode(t) { const v = await byViewToken(t); const r = await require('./savingsPlans').startVerification(v.customer.phone); return { sent: !!r.sent, to: mask(v.customer.phone), ...(r.codeSandbox ? { codeSandbox: r.codeSandbox } : {}) }; }
-async function guestAccept(t, { code, agree, ip } = {}) {
+async function guestAccept(t, { code, agree, ip, lender, pv } = {}) {
   const v = await byViewToken(t); const cfg = await getConfig(); const acct = await accounts.byPhone(v.customer.phone).catch(() => null);
   if (!acct) { const g = guestRoom(await vouchersOfCustomer(v.customer.phone), v, cfg); if (!g.ok) throw err(403, g.reason); }
   await require('./savingsPlans').checkVerification(v.customer.phone, code);
   if (!acct) { v.guest = true; await saveV(v); }
-  await accept({ phone: v.customer.phone, phoneVerified: true }, v.id, { agree, ip }); return guestView(t);
+  await accept({ phone: v.customer.phone, phoneVerified: true }, v.id, { agree, ip, lender, pv }); return guestView(t, pv);
 }
 async function guestDecline(t) { const v = await byViewToken(t); await declineOffer({ phone: v.customer.phone }, v.id); return guestView(t); }
 async function guestRelease(t, { code } = {}) { const v = await byViewToken(t); await release({ phone: v.customer.phone }, v.id, { code }); return guestView(t); }
@@ -326,17 +339,45 @@ async function claimPaid(v, method, via) {
 async function payDirect(account, id, { method } = {}) { const v = await ownV(account, id); await claimPaid(v, method, 'app'); return customerView(v); }
 async function guestPayDirect(t, { method } = {}) { const v = await byViewToken(t); await claimPaid(v, method, 'link'); return guestView(t); }
 async function payDirectByPhone(phone, id, method) { const v = await store.settings.get(VCH + id); if (!v || v.customer.phone !== phone) throw err(404, 'voucher_not_found'); await claimPaid(v, method, 'ussd'); return customerView(v); }
-async function undoClaim(account, id) { const v = await ownV(account, id); if (v.status !== 'payment_claimed') throw err(409, 'Nothing to undo.'); v.status = 'offered'; v.payment = null; addEvent(v, 'payment_claim_withdrawn'); await saveV(v); return customerView(v); }
+async function undoClaim(account, id) { const v = await ownV(account, id); if (v.status !== 'payment_claimed') throw err(409, 'Nothing to undo.'); v.status = 'offered'; v.payment = null; addEvent(v, 'payment_claim_withdrawn'); await saveV(v); return withPartners(v); }
 /** The shop confirms it received the money (also straight from an open offer, for cash at the counter). */
 async function shopMarkPaid(account, id, { method } = {}) {
   const v = await shopV(account, id); if (!['offered', 'payment_claimed'].includes(v.status)) throw err(409, 'This offer cannot be marked paid now.');
   const m = METHODS.includes(method) ? method : (v.payment && v.payment.method) || 'cash';
-  v.status = 'paid'; v.payment = { ...(v.payment || {}), method: m, confirmedAt: now() }; addEvent(v, 'paid_direct', m); await saveV(v);
-  const sh = await store.settings.get(SHOP + v.shop.id); if (sh) { sh.stats.sales += 1; sh.stats.volume = round2(sh.stats.volume + v.amount); await saveShop(sh); }
-  await tell(v.customer.phone, 'Kostoma', `${v.shop.name} confirmed your ${m === 'cash' ? 'cash' : 'mobile money'} payment of ${v.currency} ${v.amount.toFixed(2)} (${v.voucherNo}). Thank you.`, v.voucherNo);
-  if (v.basketId) { const b = await store.settings.get('kostoma:bsk:' + v.basketId); if (b) { b.paid = true; await store.settings.set('kostoma:bsk:' + v.basketId, b); } }
+  await markPaid(v, { ...(v.payment || {}), method: m, confirmedAt: now() }, 'paid_direct', `${v.shop.name} confirmed your ${m === 'cash' ? 'cash' : 'mobile money'} payment of ${v.currency} ${v.amount.toFixed(2)} (${v.voucherNo}). Thank you.`);
   return shopSideView(v);
 }
+async function markPaid(v, payment, event, customerText) {
+  v.status = 'paid'; v.payment = payment; v.gateway = null; addEvent(v, event, payment.via && payment.gateway ? payment.via : payment.method); await saveV(v);
+  const sh = await store.settings.get(SHOP + v.shop.id); if (sh) { sh.stats.sales += 1; sh.stats.volume = round2(sh.stats.volume + v.amount); await saveShop(sh); }
+  await tell(v.customer.phone, 'Kostoma', customerText, v.voucherNo);
+  if (v.basketId) { const b = await store.settings.get('kostoma:bsk:' + v.basketId); if (b) { b.paid = true; await store.settings.set('kostoma:bsk:' + v.basketId, b); } }
+}
+/* ---- paying through a payment partner (Paystack, Payaza): payPartners talks to the partner; these record the result. */
+async function gatewayUpdate(v, g) { v.gateway = g; addEvent(v, g ? `gateway_${g.status}` : 'gateway_cleared', g ? g.name : undefined); await saveV(v); return v; }
+async function gatewayPaid(v, { partner, name, reference, simulated }) {
+  if (v.status === 'paid') return v; if (v.status !== 'offered') throw err(409, 'This offer can no longer be paid.');
+  await markPaid(v, { method: 'momo', via: name, gateway: partner, reference, simulated: !!simulated, confirmedAt: now() }, 'paid_gateway', `Your payment of ${v.currency} ${v.amount.toFixed(2)} to ${v.shop.name} through ${name} is confirmed (${v.voucherNo}).${simulated ? ' Test mode: no real money moved.' : ''} Collect your goods.`);
+  if (v.shop.ownerPhone) await tell(v.shop.ownerPhone, 'Kostoma', `${v.voucherNo} is paid: ${v.currency} ${v.amount.toFixed(2)} by mobile money through ${name} (reference ${reference}).${simulated ? ' Test mode: no real money moved.' : ''} Hand over the goods.`, v.voucherNo);
+  return v;
+}
+const P = () => require('./payPartners');
+const gw = { start: (v, b) => P().startPayment(v, b), otp: (v, b) => P().submitOtp(v, b), check: (v) => P().checkPayment(v), cancel: (v) => P().cancelPayment(v) };
+async function gateway(account, id, action, b = {}) { if (!gw[action]) throw err(404, 'not_found'); const v = await ownV(account, id); await gw[action](v, b); return withPartners(await store.settings.get(VCH + v.id)); }
+async function guestGateway(t, action, b = {}) { if (!gw[action]) throw err(404, 'not_found'); const v = await byViewToken(t); await gw[action](v, b); return guestView(t, b.pv); }
+/* ---- demo offers for partner preview links: a sample basket at HNN's own demo shop, never counted towards limits. */
+const DEMO_SHOP = 'shp_hnn_demo';
+async function createDemoOffer(phone, days = 7) {
+  const cfg = await getConfig(); let shop = await store.settings.get(SHOP + DEMO_SHOP);
+  if (!shop) { shop = { id: DEMO_SHOP, kind: 'store', licence: '', ownerId: null, ownerPhone: null, name: 'HNN demo shop', area: 'Accra', country: 'GH', wallet: { provider: 'MoMo', number: OWNERS[0], name: 'HNN demo' }, status: 'active', cashout: { enabled: false }, stats: { sales: 0, volume: 0, rewards: 0 }, groups: [], inventory: [], demo: true, createdAt: now() }; await saveShop(shop); }
+  const items = [{ name: 'Rice 5kg', category: 'food', qty: 1, price: 62.5, brand: '' }, { name: 'Bar soap', category: 'soap_hygiene', qty: 3, price: 8, brand: '' }];
+  const amount = round2(items.reduce((a, i) => a + i.price * i.qty, 0)); const c = cfg.countries.GH; const terms = await require('./creditTerms').consumerTerms('kostoma', amount, shop);
+  let no = ''; for (let i = 0; i < 20; i++) { no = `KST-${crypto.randomInt(100000, 1000000)}`; if (!(await store.settings.get(NO + no))) break; }
+  const v = { id: rid('kv'), voucherNo: no, status: 'offered', demo: true, shop: { id: shop.id, name: shop.name, ownerPhone: null, wallet: { ...shop.wallet } }, country: 'GH', currency: c.currency, customer: { phone, name: '' }, items, amount, tenorDays: terms.tenorDays, ratePct: terms.ratePct, interest: terms.interest, totalRepay: terms.totalRepay, lender: cfg.lender.name, autoOffered: false, expiresAt: new Date(Date.now() + days * 86400000).toISOString(), repayments: [], history: [], createdAt: now() };
+  v.viewToken = crypto.randomBytes(12).toString('base64url'); addEvent(v, 'offered', 'demo for a partner preview'); await saveV(v); await store.settings.set(NO + no, { id: v.id }); await store.settings.set(VTOK + v.viewToken, v.id); return v;
+}
+async function voucherById(id) { const v = await store.settings.get(VCH + id); if (!v) throw err(404, 'voucher_not_found'); return v; }
+async function voucherByNo(no) { const r = await store.settings.get(NO + String(no || '').toUpperCase()); const v = r && await store.settings.get(VCH + r.id); if (!v) throw err(404, `No offer with number ${no}.`); return v; }
 async function setSuperAdmin(phone, on, shopId) { const cfg = await getConfig(); if (shopId) { const sh = await store.settings.get(SHOP + shopId); if (!sh) throw err(404, 'shop_not_found'); phone = sh.ownerPhone || sh.claimPhone; } const ph = dial(phone); if (!validPhone(ph)) throw err(422, 'Enter a valid phone number.'); const list = new Set(cfg.superAdmins || []); if (on) list.add(ph); else list.delete(ph); await setConfig({ superAdmins: [...list] }); return { superAdmins: [...list] }; }
 
 // ------------------------------------------------------------------ lender callbacks (secret path) and the sandbox simulator
@@ -348,7 +389,7 @@ async function recordDecision({ applicationNo, decision, approvedAmount, referen
   if (!['approved', 'declined'].includes(decision)) throw err(422, 'decision must be approved or declined');
   if (decision === 'declined') { v.status = 'declined'; v.declineReason = String(reason || '').slice(0, 200); addEvent(v, 'declined'); await saveV(v); await tell(v.customer.phone, 'Kostoma', `Voucher ${v.voucherNo} was not approved by the lender. You can still ask a relative or well-wisher to pay the shop for you: open Kostoma and choose Ask someone to help.`, v.voucherNo); if (v.shop.ownerPhone) await tell(v.shop.ownerPhone, 'Kostoma', `Voucher ${v.voucherNo} was not approved. Do not hand over goods on credit.`, v.voucherNo); return customerView(v); }
   const amt = approvedAmount === undefined ? v.amount : round2(approvedAmount); if (!(amt > 0) || amt > v.amount) throw err(422, `approvedAmount must be above zero and at most ${v.amount}`);
-  if (v.status === 'approved') return customerView(v); v.approvedAmount = amt; v.status = 'approved'; v.lender = { ...(v.lender || {}), reference: reference || null, at: now() }; addEvent(v, 'approved', String(amt)); await saveV(v); return customerView(v);
+  if (v.status === 'approved') return customerView(v); v.approvedAmount = amt; v.status = 'approved'; v.lenderDecision = { reference: reference || null, at: now() }; addEvent(v, 'approved', String(amt)); await saveV(v); return customerView(v);
 }
 /** The lender has paid the loan into the customer's wallet. It is now locked to this shop. */
 async function recordFunded({ applicationNo, reference } = {}) {
@@ -376,7 +417,7 @@ async function terminate(v, how) {
   v.status = 'released'; v.settled = { at: now(), how, to: v.shop.wallet.number, amount: v.funding.amount, reference: `term:${v.voucherNo}` }; addEvent(v, 'released', how); v.release = null;
   const s = await store.settings.get(SHOP + v.shop.id); if (s) { s.stats.sales += 1; s.stats.volume = round2(s.stats.volume + v.funding.amount); await saveShop(s); }
   v.reward = await rewardsFor(v); await saveV(v);
-  const cfg = await getConfig(); if (cfg.lender.pushUrl) { try { const body = { event: 'terminated', applicationNo: v.voucherNo, amount: v.funding.amount, to: v.shop.wallet.number, how }; await _post(cfg.lender.pushUrl, body, { 'x-kostoma-signature': `sha256=${crypto.createHmac('sha256', await secret()).update(JSON.stringify(body)).digest('hex')}` }); } catch (_e) { addEvent(v, 'terminate_notice_failed'); await saveV(v); } }
+  const tg = await lenderOf(v); if (tg.pushUrl) { try { const body = { event: 'terminated', applicationNo: v.voucherNo, amount: v.funding.amount, to: v.shop.wallet.number, how }; await _post(tg.pushUrl, body, await signed(tg, body)); } catch (_e) { addEvent(v, 'terminate_notice_failed'); await saveV(v); } }
   if (v.shop.ownerPhone) await tell(v.shop.ownerPhone, 'Kostoma', `${v.currency} ${v.funding.amount.toFixed(2)} for voucher ${v.voucherNo} has been paid to your merchant wallet.${v.reward ? ` Reward earned: ${v.currency} ${v.reward.toFixed(2)}.` : ''}`, v.voucherNo);
   await tell(v.customer.phone, 'Kostoma', `${v.shop.name} has been paid for voucher ${v.voucherNo}. Repay ${v.currency} ${(v.totalRepay || v.amount).toFixed(2)} within ${v.tenorDays} days.`, v.voucherNo);
 }
@@ -453,12 +494,12 @@ async function sweep() {
     if (v.status === 'offered' && Date.now() > Date.parse(v.expiresAt)) { v.status = 'expired'; addEvent(v, 'expired'); await saveV(v); expired++; }
     else if (v.status === 'funded' && v.release && Date.now() > Date.parse(v.release.byDate)) {
       v.status = 'reversed'; v.release = null; addEvent(v, 'reversed', 'customer did not approve in time'); await saveV(v); reversed++;
-      if (cfg.lender.pushUrl) { try { const body = { event: 'reversed', applicationNo: v.voucherNo }; await _post(cfg.lender.pushUrl, body, { 'x-kostoma-signature': `sha256=${crypto.createHmac('sha256', await secret()).update(JSON.stringify(body)).digest('hex')}` }); } catch (_e) { /* the lender sees it in the packet */ } }
+      const tg = await lenderOf(v, cfg); if (tg.pushUrl) { try { const body = { event: 'reversed', applicationNo: v.voucherNo }; await _post(tg.pushUrl, body, await signed(tg, body)); } catch (_e) { /* the lender sees it in the packet */ } }
       await tell(v.customer.phone, 'Kostoma', `Voucher ${v.voucherNo} was not approved in time, so the loan was returned.`, v.voucherNo); if (v.shop.ownerPhone) await tell(v.shop.ownerPhone, 'Kostoma', `Voucher ${v.voucherNo} was reversed. The customer did not approve in time, so you were not paid.`, v.voucherNo);
     }
   }
   return { expired, reversed };
 }
 
-module.exports = { payDirect, guestPayDirect, payDirectByPhone, undoClaim, shopMarkPaid, updateShop, acceptByPhone, guestView, guestCode, guestAccept, guestDecline, guestRelease, setSuperAdmin, _internal: { shopCode, itemRule, PHARMACY_ONLY, err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first }, CATEGORIES, getConfig, setConfig, rotateSecret, checkSecret, hookUrls, catalogue, createShop, myShops, setShopOptions, approveShop, createOffer, myVouchers, getMine, shopVouchers, getShopVoucher, cancelOffer, accept, declineOffer,
+module.exports = { gateway, guestGateway, gatewayUpdate, gatewayPaid, createDemoOffer, voucherById, voucherByNo, appUrl, consentFor: (v) => consentText(v, false), payDirect, guestPayDirect, payDirectByPhone, undoClaim, shopMarkPaid, updateShop, acceptByPhone, guestView, guestCode, guestAccept, guestDecline, guestRelease, setSuperAdmin, _internal: { shopCode, itemRule, PHARMACY_ONLY, err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first }, CATEGORIES, getConfig, setConfig, rotateSecret, checkSecret, hookUrls, catalogue, createShop, myShops, setShopOptions, approveShop, createOffer, myVouchers, getMine, shopVouchers, getShopVoucher, cancelOffer, accept, declineOffer,
   recordDecision, recordFunded, recordRepayment, packetByNo, release, handover, dispute, rewardsOf, cashoutRequest, cashoutConfirm, listAll, adminGet, adminShops, simulate, sweep, _setPostImplForTests };

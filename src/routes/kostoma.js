@@ -32,7 +32,9 @@ api.get('/catalogue', wrap(async (req, res) => {
 // customer side
 api.get('/vouchers', authed(async (_q, res, a) => res.json({ result: await kostoma.myVouchers(a) })));
 api.get('/vouchers/:id', authed(async (req, res, a) => res.json({ result: await kostoma.getMine(a, req.params.id) })));
-api.post('/vouchers/:id/accept', limiter(10, 60000), authed(async (req, res, a) => res.json({ result: await kostoma.accept(a, req.params.id, { agree: (req.body || {}).agree, auto: (req.body || {}).auto, ip: req.ip }) })));
+api.post('/vouchers/:id/accept', limiter(10, 60000), authed(async (req, res, a) => { const b = req.body || {}; await kostoma.accept(a, req.params.id, { agree: b.agree, auto: b.auto, lender: b.lender, ip: req.ip }); res.json({ result: await kostoma.getMine(a, req.params.id) }); }));
+// paying an offer through a payment partner (Paystack, Payaza): start, code, "I approved it", cancel
+api.post('/vouchers/:id/gateway/:action', limiter(12, 60000), authed(async (req, res, a) => res.json({ result: await kostoma.gateway(a, req.params.id, req.params.action, req.body || {}) })));
 api.post('/vouchers/:id/pay', limiter(10, 60000), authed(async (req, res, a) => res.json({ result: await kostoma.payDirect(a, req.params.id, req.body || {}) })));
 api.post('/vouchers/:id/pay/undo', authed(async (req, res, a) => res.json({ result: await kostoma.undoClaim(a, req.params.id) })));
 api.post('/vouchers/:id/decline', authed(async (req, res, a) => res.json({ result: await kostoma.declineOffer(a, req.params.id) })));
@@ -49,7 +51,8 @@ api.post('/shops/:id/inventory', limiter(60, 60000), authed(async (req, res, a) 
 api.delete('/shops/:id/inventory/:itemId', authed(async (req, res, a) => res.json({ result: await inventory.removeItem(a, req.params.id, req.params.itemId) })));
 api.post('/shops/:id/inventory/import', limiter(10, 60000), authed(async (req, res, a) => res.json({ result: await inventory.importForShop(a, req.params.id, req.body || {}) })));
 // offers opened from the text message: the token in the link is the credential to look; accepting needs a texted code
-api.get('/o/:token', limiter(60, 60000), wrap(async (req, res) => res.json({ result: await kostoma.guestView(req.params.token) })));
+api.get('/o/:token', limiter(60, 60000), wrap(async (req, res) => { const pv = req.query.p ? String(req.query.p) : null; const r = await kostoma.guestView(req.params.token, pv); if (pv && req.query.open) await require('../services/payPartners').touchPreview(await kostoma.voucherById(r.id), pv); res.json({ result: r }); }));
+api.post('/o/:token/gateway/:action', limiter(12, 60000), wrap(async (req, res) => res.json({ result: await kostoma.guestGateway(req.params.token, req.params.action, req.body || {}) })));
 api.post('/o/:token/code', limiter(5, 60000), wrap(async (req, res) => res.json({ result: await kostoma.guestCode(req.params.token) })));
 api.post('/o/:token/accept', limiter(10, 60000), wrap(async (req, res) => res.json({ result: await kostoma.guestAccept(req.params.token, { ...(req.body || {}), ip: req.ip }) })));
 api.post('/o/:token/decline', limiter(10, 60000), wrap(async (req, res) => res.json({ result: await kostoma.guestDecline(req.params.token) })));
@@ -102,6 +105,13 @@ hooks.get('/:secret/applications/:no', wrap(async (req, res) => res.json(await k
 // ---- Master Control
 const admin = express.Router();
 admin.use(express.json({ limit: '3mb' }));
+// payment and credit partners, and the preview links that show them before they go live
+const partners = require('../services/payPartners');
+admin.get('/partners', wrap(async (req, res) => res.json(await partners.adminConfig(`${req.protocol}://${req.get('host')}`))));
+admin.put('/partners', wrap(async (req, res) => res.json(await partners.setConfig(req.body || {}))));
+admin.get('/previews', wrap(async (_q, res) => res.json({ previews: await partners.listPreviews() })));
+admin.post('/previews', wrap(async (req, res) => res.status(201).json({ preview: await partners.createPreview(req.body || {}, req.principal && (req.principal.email || req.principal.id)) })));
+admin.post('/previews/:token/revoke', wrap(async (req, res) => res.json({ preview: await partners.revokePreview(req.params.token) })));
 admin.get('/config', wrap(async (req, res) => res.json({ config: await kostoma.getConfig(), categories: kostoma.CATEGORIES, hookUrls: await kostoma.hookUrls(`${req.protocol}://${req.get('host')}`) })));
 admin.put('/config', wrap(async (req, res) => res.json({ config: await kostoma.setConfig(req.body || {}) })));
 admin.post('/secret/rotate', wrap(async (req, res) => { await kostoma.rotateSecret(); res.json({ hookUrls: await kostoma.hookUrls(`${req.protocol}://${req.get('host')}`) }); }));
@@ -129,4 +139,8 @@ admin.get('/sponsors', wrap(async (_q, res) => res.json(await sponsor.adminList(
 admin.post('/sponsors/:id/approve', wrap(async (req, res) => res.json({ result: await sponsor.approveOrg(req.params.id, req.body || {}) })));
 admin.post('/campaigns/:id/fund', wrap(async (req, res) => res.json({ result: await sponsor.fundCampaign(req.params.id, req.body || {}) })));
 admin.post('/settlements/:id/pay', wrap(async (req, res) => res.json({ result: await sponsor.paySettlement(req.params.id, req.body || {}) })));
-module.exports = { api, hooks, admin };
+// ---- payment partners calling HNN. Paystack signs its body (raw body needed, so this is mounted before the JSON parser).
+const payHooks = express.Router();
+payHooks.post('/paystack/webhook', express.raw({ type: '*/*', limit: '200kb' }), limiter(300, 60000), wrap(async (req, res) => res.json(await partners.paystackWebhook(Buffer.isBuffer(req.body) ? req.body : Buffer.from(''), req.get('x-paystack-signature')))));
+payHooks.post('/:secret/:id/callback', express.json({ limit: '100kb' }), limiter(300, 60000), wrap(async (req, res) => res.json(await partners.genericCallback(req.params.secret, req.params.id, req.body || {}))));
+module.exports = { api, hooks, admin, payHooks };

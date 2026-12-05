@@ -66,6 +66,7 @@ const claimExpiry = require('./services/claimExpiry');
 const settlementBatches = require('./services/settlementBatches');
 
 const app = express();
+app.use('/pay-partners', require('./routes/kostoma').payHooks); // before the JSON parser: Paystack's signature covers the raw body
 app.use(express.json({ limit: '4mb' })); // 4mb: price-list uploads (up to 20k rows) arrive as JSON
 const PUBLIC = path.join(__dirname, '..', 'public');
 
