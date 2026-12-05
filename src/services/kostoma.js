@@ -126,8 +126,10 @@ function passportOf(vs, cc, cfg) {
   const level = defaults > 0 ? 'new' : repaid >= 3 ? 'preferred' : repaid >= 1 ? 'trusted' : 'new';
   return { level, ceiling: c.ladder[level], currency: c.currency, repaid, defaults, open: vs.filter((v) => !TERMINAL.includes(v.status)).length, next: level === 'new' ? 'Repay one voucher on time to reach Trusted and a higher limit.' : level === 'trusted' ? 'Repay three vouchers to reach Preferred.' : 'You are at the highest level.' };
 }
-const shopOwned = async (account, id) => { const s = await store.settings.get(SHOP + id); if (!s || s.ownerId !== String(account._id)) throw err(404, 'shop_not_found'); return s; };
-function shopView(s) { return { id: s.id, kind: s.kind || 'store', licence: s.licence || '', name: s.name, area: s.area, country: s.country, status: s.status, wallet: { provider: s.wallet.provider, number: mask(s.wallet.number), name: s.wallet.name }, cashout: s.cashout, stats: s.stats, createdAt: s.createdAt }; }
+// A shop uploaded by Master Control has no owner yet: the person who signs in with a confirmed number equal to the shop's owner number claims it.
+async function claimIfOwner(s, account) { if (s && !s.ownerId && s.claimPhone && account.phone && account.phoneVerified !== false && account.phone === s.claimPhone) { s.ownerId = String(account._id); s.ownerPhone = account.phone; await saveShop(s); } return s; }
+const shopOwned = async (account, id) => { const s = await claimIfOwner(await store.settings.get(SHOP + id), account); if (!s || s.ownerId !== String(account._id)) throw err(404, 'shop_not_found'); return s; };
+function shopView(s) { return { id: s.id, kind: s.kind || 'store', licence: s.licence || '', name: s.name, area: s.area, country: s.country, status: s.status, wallet: { provider: s.wallet.provider, number: mask(s.wallet.number), name: s.wallet.name }, cashout: s.cashout, stats: s.stats, itemCount: (s.inventory || []).length, inventoryOnly: !!s.inventoryOnly, createdAt: s.createdAt }; }
 
 // ------------------------------------------------------------------ catalogue
 async function catalogue(phone) {
@@ -149,9 +151,10 @@ async function createShop(account, b = {}) {
   if ((await allOf(SHOP)).some((s) => s.ownerId === String(account._id) && s.name.toLowerCase() === name.toLowerCase())) throw err(409, 'You already registered a shop with that name.');
   const s = { id: rid('shp'), kind, licence, ownerId: String(account._id), ownerPhone: account.phone || null, name, area: String(b.area || '').trim().slice(0, 80), country, wallet: { provider: String(w.provider || 'MoMo').slice(0, 20), number: num, name: wname },
     status: cfg.shopApproval === 'auto' ? 'active' : 'pending', cashout: { enabled: false }, stats: { sales: 0, volume: 0, rewards: 0 }, createdAt: now() };
-  await saveShop(s); return shopView(s);
+  s.inventory = []; let seeded = null; if (Array.isArray(b.items) && b.items.length) seeded = await require('./kostomaInventory').seedShop(s, b.items);
+  await saveShop(s); return { ...shopView(s), ...(seeded ? { itemsAdded: seeded.added, itemsSkipped: seeded.skipped } : {}) };
 }
-async function myShops(account) { return (await allOf(SHOP)).filter((s) => s.ownerId === String(account._id)).map(shopView); }
+async function myShops(account) { const all = await allOf(SHOP); for (const s of all) await claimIfOwner(s, account); return all.filter((s) => s.ownerId === String(account._id)).map(shopView); }
 async function setShopOptions(account, id, b = {}) {
   const s = await shopOwned(account, id); const cfg = await getConfig();
   if (b.cashout && b.cashout.enabled !== undefined) {
@@ -176,7 +179,8 @@ async function createOffer(account, b = {}) {
   const phone = dial(b.customerPhone); if (!validPhone(phone)) throw err(422, 'Enter the customer\'s mobile number.');
   if (phone === shop.wallet.number || phone === shop.ownerPhone) throw err(422, 'A shop cannot give a voucher to its own number.');
   if (await outreach.isSuppressed(phone)) throw err(409, 'That customer has asked not to be contacted.');
-  const items = (Array.isArray(b.items) ? b.items : []).map((i) => ({ name: String(i.name || '').trim().slice(0, 60), category: String(i.category || ''), qty: Math.max(1, Math.round(Number(i.qty) || 1)), price: round2(i.price), brand: String(i.brand || '').trim().slice(0, 40) }));
+  const inv = new Map((shop.inventory || []).map((x) => [x.id, x]));
+  const items = (Array.isArray(b.items) ? b.items : []).map((i0) => { if (i0.inventoryId) { const x = inv.get(i0.inventoryId); if (!x) throw err(422, 'One of the items is no longer on your list. Refresh and try again.'); return { ...i0, name: x.name, category: x.category, price: x.price, brand: x.brand }; } if (shop.inventoryOnly) throw err(422, 'This shop can only offer items from its list. Pick items from your list.'); return i0; }).map((i) => ({ name: String(i.name || '').trim().slice(0, 60), category: String(i.category || ''), qty: Math.max(1, Math.round(Number(i.qty) || 1)), price: round2(i.price), brand: String(i.brand || '').trim().slice(0, 40) }));
   if (!items.length || items.length > 15) throw err(422, 'List between 1 and 15 items.');
   for (const i of items) {
     if (!i.name) throw err(422, 'Every item needs a name.'); if (!CATEGORIES[i.category]) throw err(422, `Choose a category for ${i.name}.`);

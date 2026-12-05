@@ -3,6 +3,7 @@
 const express = require('express');
 const kostoma = require('../services/kostoma');
 const sponsor = require('../services/kostomaSponsor');
+const inventory = require('../services/kostomaInventory');
 const accounts = require('../services/patientAccounts');
 const { limiter } = require('../middleware/rateLimit');
 
@@ -17,10 +18,10 @@ const authed = (fn) => wrap(async (req, res) => fn(req, res, await accounts.auth
 // ---- app API (retailers and customers both use a normal account token). The app holds no rules.
 const api = express.Router();
 api.use((req, res, next) => {
-  res.set('Access-Control-Allow-Origin', '*'); res.set('Access-Control-Allow-Methods', 'GET,POST,PUT,OPTIONS'); res.set('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+  res.set('Access-Control-Allow-Origin', '*'); res.set('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS'); res.set('Access-Control-Allow-Headers', 'Content-Type,Authorization');
   if (req.method === 'OPTIONS') return res.status(204).end(); next();
 });
-api.use(express.json({ limit: '100kb' }));
+api.use((req, res, next) => express.json({ limit: /\/inventory\/import$/.test(req.path) ? '3mb' : '100kb' })(req, res, next));
 api.use(limiter(120, 60000));
 api.get('/catalogue', wrap(async (req, res) => {
   let phone = null; if (req.get('authorization')) { try { phone = (await accounts.authenticate(req.get('authorization'))).phone; } catch (_e) { /* anonymous */ } }
@@ -38,6 +39,10 @@ api.get('/shops', authed(async (_q, res, a) => res.json({ result: await kostoma.
 api.post('/shops', limiter(10, 60000), authed(async (req, res, a) => res.status(201).json({ result: await kostoma.createShop(a, req.body || {}) })));
 api.put('/shops/:id/options', authed(async (req, res, a) => res.json({ result: await kostoma.setShopOptions(a, req.params.id, req.body || {}) })));
 api.get('/shops/:id/vouchers', authed(async (req, res, a) => res.json({ result: await kostoma.shopVouchers(a, req.params.id) })));
+api.get('/shops/:id/inventory', authed(async (req, res, a) => res.json({ result: await inventory.inventoryOf(a, req.params.id) })));
+api.post('/shops/:id/inventory', limiter(60, 60000), authed(async (req, res, a) => res.status(201).json({ result: await inventory.saveItem(a, req.params.id, req.body || {}) })));
+api.delete('/shops/:id/inventory/:itemId', authed(async (req, res, a) => res.json({ result: await inventory.removeItem(a, req.params.id, req.params.itemId) })));
+api.post('/shops/:id/inventory/import', limiter(10, 60000), authed(async (req, res, a) => res.json({ result: await inventory.importForShop(a, req.params.id, req.body || {}) })));
 api.get('/shops/:id/rewards', authed(async (req, res, a) => res.json({ result: await kostoma.rewardsOf(a, req.params.id) })));
 api.post('/shops/:id/cashout', limiter(10, 60000), authed(async (req, res, a) => res.status(201).json({ result: await kostoma.cashoutRequest(a, req.params.id, req.body || {}) })));
 api.post('/shops/:id/cashout/:cid/confirm', limiter(15, 60000), authed(async (req, res, a) => res.json({ result: await kostoma.cashoutConfirm(a, req.params.id, req.params.cid, req.body || {}) })));
@@ -72,7 +77,7 @@ hooks.get('/:secret/applications/:no', wrap(async (req, res) => res.json(await k
 
 // ---- Master Control
 const admin = express.Router();
-admin.use(express.json({ limit: '100kb' }));
+admin.use(express.json({ limit: '3mb' }));
 admin.get('/config', wrap(async (req, res) => res.json({ config: await kostoma.getConfig(), categories: kostoma.CATEGORIES, hookUrls: await kostoma.hookUrls(`${req.protocol}://${req.get('host')}`) })));
 admin.put('/config', wrap(async (req, res) => res.json({ config: await kostoma.setConfig(req.body || {}) })));
 admin.post('/secret/rotate', wrap(async (req, res) => { await kostoma.rotateSecret(); res.json({ hookUrls: await kostoma.hookUrls(`${req.protocol}://${req.get('host')}`) }); }));
@@ -81,6 +86,13 @@ admin.get('/vouchers/:id', wrap(async (req, res) => res.json(await kostoma.admin
 admin.post('/vouchers/:id/simulate', wrap(async (req, res) => res.json(await kostoma.simulate(req.params.id, req.body || {}))));
 admin.get('/shops', wrap(async (_q, res) => res.json(await kostoma.adminShops())));
 admin.post('/shops/:id/approve', wrap(async (req, res) => res.json({ result: await kostoma.approveShop(req.params.id, req.body || {}) })));
+admin.post('/shops/bulk', wrap(async (req, res) => res.json(await inventory.bulkShops(req.body || {}))));
+admin.get('/shops/:id/inventory', wrap(async (req, res) => res.json(await inventory.adminShopInventory(req.params.id))));
+admin.post('/shops/:id/inventory/import', wrap(async (req, res) => res.json(await inventory.adminImportShop(req.params.id, req.body || {}))));
+admin.get('/price-lists', wrap(async (_q, res) => res.json({ lists: await inventory.priceLists() })));
+admin.post('/price-lists', wrap(async (req, res) => res.json(await inventory.setPriceList(req.body || {}))));
+admin.delete('/price-lists/:id', wrap(async (req, res) => res.json(await inventory.deletePriceList(req.params.id))));
+admin.post('/price-lists/:id/apply', wrap(async (req, res) => res.json(await inventory.applyPriceList(req.params.id, req.body || {}))));
 admin.get('/sponsors', wrap(async (_q, res) => res.json(await sponsor.adminList())));
 admin.post('/sponsors/:id/approve', wrap(async (req, res) => res.json({ result: await sponsor.approveOrg(req.params.id, req.body || {}) })));
 admin.post('/campaigns/:id/fund', wrap(async (req, res) => res.json({ result: await sponsor.fundCampaign(req.params.id, req.body || {}) })));
