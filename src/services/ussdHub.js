@@ -55,7 +55,7 @@ const same = (a, b) => messaging.normalizePhone(a) === messaging.normalizePhone(
 const say = (t) => ({ text: t, end: false }); const done = (t) => ({ text: t, end: true });
 const K = () => require('./kostoma'); const IC = () => require('./insurecredit'); const H = () => require('./helpRequests'); const SV = () => require('./savingsPlans'); const SF = () => require('./secureFunds'); const BK = () => require('./kostomaBaskets');
 
-async function kostomaOffers(phone) { return (await K().myVouchers({ phone })).filter((v) => ['offered', 'funded', 'declined'].includes(v.status)).slice(0, 6); }
+async function kostomaOffers(phone) { return (await K().myVouchers({ phone })).filter((v) => ['offered', 'funded', 'declined', 'payment_claimed'].includes(v.status)).slice(0, 6); }
 async function icOffers(phone) { return (await IC().mine({ phone, phoneVerified: true })).offers.filter((o) => !o.expired && ['offered', 'opened', 'consented', 'declined'].includes(o.status)).slice(0, 6); }
 async function plansOf(phone) { return (await store.savingsPlans.all(5000)).filter((r) => same(r.patient.phone, phone) && r.status !== 'closed').slice(0, 5); }
 async function shopsOf(phone) { return (await K()._internal.allOf('kostoma:shop:')).filter((s) => s.status === 'active' && (same(s.ownerPhone, phone) || same(s.claimPhone, phone))); }
@@ -82,21 +82,30 @@ async function menu(phone, steps) {
 
   if (prod === 'kostoma') {
     const list = await kostomaOffers(phone); if (!list.length) return done('You have no shop offers. Ask your shop, or send a basket in the Kostoma app.');
-    if (!r.length) return say(`Your offers\n${list.map((v, i) => `${i + 1}. ${short(v.shop, 14)} ${v.currency} ${n2(v.totalRepay || v.amount)}${v.status === 'funded' ? ' (collect)' : v.status === 'declined' ? ' (declined)' : ''}`).join('\n')}`);
+    if (!r.length) return say(`Your offers\n${list.map((v, i) => `${i + 1}. ${short(v.shop, 14)} ${v.currency} ${n2(v.totalRepay || v.amount)}${v.status === 'funded' ? ' (collect)' : v.status === 'declined' ? ' (declined)' : v.status === 'payment_claimed' ? ' (paid?)' : ''}`).join('\n')}`);
     const v = pick(list, r[0]); if (!v) return done('Invalid choice. Dial again.');
     const what = v.items.map((i) => `${i.qty}x${short(i.name, 10)}`).join(', ');
     if (v.status === 'funded') {
       if (r.length === 1) return say(`${short(v.shop, 16)}: ${short(what, 60)}\nCollect your goods, then enter the release code we texted you to pay the shop:`);
       try { await K().release({ phone }, v.id, { code: r[1] }); return done(`Done. ${short(v.shop, 20)} has been paid. Repay ${v.currency} ${n2(v.totalRepay || v.amount)} within ${v.tenorDays} days.`); } catch (e) { return done(e.message); }
     }
+    if (v.status === 'payment_claimed') return done(`${short(v.shop, 16)} has not confirmed your payment yet. We will text you when it does.`);
     if (v.status === 'declined') { if (r.length === 1) return say(`${short(v.shop, 16)} ${v.currency} ${n2(v.amount)}\nThe lender declined it.\n1. Ask a sponsor to pay`); return r[1] === '1' ? sponsorFlow(phone, 'kostoma', v.voucherNo, `${v.currency} ${n2(v.amount)} at ${short(v.shop, 14)}`, r.slice(2)) : done('Invalid choice.'); }
-    if (r.length === 1) return say(`${short(v.shop, 16)}: ${short(what, 50)}\nGoods ${v.currency} ${n2(v.amount)}${v.ratePct ? `, ${v.ratePct}% for ${v.tenorDays} days` : ''}. Repay ${v.currency} ${n2(v.totalRepay || v.amount)}\n1. Accept\n2. Decline\n3. Ask a sponsor instead`);
+    if (r.length === 1) return say(`${short(v.shop, 16)}: ${short(what, 50)}\nGoods ${v.currency} ${n2(v.amount)}${v.ratePct ? `, ${v.ratePct}% for ${v.tenorDays} days` : ''}. Repay ${v.currency} ${n2(v.totalRepay || v.amount)}\n1. Accept credit\n2. Decline\n3. Ask a sponsor instead\n4. Pay now: mobile money or cash`);
     if (r[1] === '1') {
       if (r.length === 2) return say(`Accept a loan of ${v.currency} ${n2(v.amount)} from ${short(v.lender || 'the lender', 12)}, locked to ${short(v.shop, 14)} for these goods? Repay ${v.currency} ${n2(v.totalRepay || v.amount)}.\n1. I agree\n2. Cancel`);
       if (r[2] !== '1') return done('Not accepted. The offer is still open.');
       try { await K().acceptByPhone(phone, v.id); return done('Accepted. The lender is checking it. We will text you.'); } catch (e) { return done(e.message); }
     }
     if (r[1] === '2') { try { await K().declineOffer({ phone }, v.id); return done('Declined. We told the shop.'); } catch (e) { return done(e.message); } }
+    if (r[1] === '4') {
+      if (r.length === 2) return say(`Pay ${v.currency} ${n2(v.amount)}, no interest:\n1. Mobile money to ${v.shop.wallet ? '' : ''}${short(v.shop, 14)}\n2. Cash at the shop`);
+      const m = r[2] === '1' ? 'momo' : r[2] === '2' ? 'cash' : null; if (!m) return done('Invalid choice.');
+      const full = (await K().myVouchers({ phone })).find((x) => x.id === v.id); const w = full && full.payDirect && full.payDirect.wallet;
+      if (r.length === 3) return say(m === 'momo' ? `Send ${v.currency} ${n2(v.amount)} to ${w ? `${w.provider} ${w.number} (${short(w.name, 16)})` : 'the shop'}, reference ${v.voucherNo}. Then:\n1. I have paid` : `Pay ${v.currency} ${n2(v.amount)} cash at ${short(v.shop, 16)} and give the number ${v.voucherNo}.\n1. OK, I will pay cash`);
+      if (r[3] !== '1') return done('Nothing was recorded.');
+      try { await K().payDirectByPhone(phone, v.id, m); return done(`Recorded. ${short(v.shop, 16)} will confirm your payment and we will text you.`); } catch (e) { return done(e.message); }
+    }
     if (r[1] === '3') return sponsorFlow(phone, 'kostoma', v.voucherNo, `${v.currency} ${n2(v.amount)} at ${short(v.shop, 14)}`, r.slice(2));
     return done('Invalid choice.');
   }

@@ -33,6 +33,8 @@ api.get('/catalogue', wrap(async (req, res) => {
 api.get('/vouchers', authed(async (_q, res, a) => res.json({ result: await kostoma.myVouchers(a) })));
 api.get('/vouchers/:id', authed(async (req, res, a) => res.json({ result: await kostoma.getMine(a, req.params.id) })));
 api.post('/vouchers/:id/accept', limiter(10, 60000), authed(async (req, res, a) => res.json({ result: await kostoma.accept(a, req.params.id, { agree: (req.body || {}).agree, auto: (req.body || {}).auto, ip: req.ip }) })));
+api.post('/vouchers/:id/pay', limiter(10, 60000), authed(async (req, res, a) => res.json({ result: await kostoma.payDirect(a, req.params.id, req.body || {}) })));
+api.post('/vouchers/:id/pay/undo', authed(async (req, res, a) => res.json({ result: await kostoma.undoClaim(a, req.params.id) })));
 api.post('/vouchers/:id/decline', authed(async (req, res, a) => res.json({ result: await kostoma.declineOffer(a, req.params.id) })));
 api.post('/vouchers/:id/release', limiter(10, 60000), authed(async (req, res, a) => res.json({ result: await kostoma.release(a, req.params.id, req.body || {}) })));
 api.post('/vouchers/:id/dispute', limiter(5, 60000), authed(async (req, res, a) => res.json({ result: await kostoma.dispute(a, req.params.id, req.body || {}) })));
@@ -51,6 +53,7 @@ api.get('/o/:token', limiter(60, 60000), wrap(async (req, res) => res.json({ res
 api.post('/o/:token/code', limiter(5, 60000), wrap(async (req, res) => res.json({ result: await kostoma.guestCode(req.params.token) })));
 api.post('/o/:token/accept', limiter(10, 60000), wrap(async (req, res) => res.json({ result: await kostoma.guestAccept(req.params.token, { ...(req.body || {}), ip: req.ip }) })));
 api.post('/o/:token/decline', limiter(10, 60000), wrap(async (req, res) => res.json({ result: await kostoma.guestDecline(req.params.token) })));
+api.post('/o/:token/pay', limiter(10, 60000), wrap(async (req, res) => res.json({ result: await kostoma.guestPayDirect(req.params.token, req.body || {}) })));
 api.post('/o/:token/release', limiter(10, 60000), wrap(async (req, res) => res.json({ result: await kostoma.guestRelease(req.params.token, req.body || {}) })));
 // customer baskets sent to a shop
 api.get('/shop-lookup', limiter(30, 60000), wrap(async (req, res) => res.json({ result: await baskets.lookup(req.query.q) })));
@@ -69,6 +72,7 @@ api.post('/shops/:id/cashout/:cid/confirm', limiter(15, 60000), authed(async (re
 api.post('/offers', limiter(30, 60000), authed(async (req, res, a) => res.status(201).json({ result: await kostoma.createOffer(a, req.body || {}) })));
 api.get('/offers/:id', authed(async (req, res, a) => res.json({ result: await kostoma.getShopVoucher(a, req.params.id) })));
 api.post('/offers/:id/cancel', authed(async (req, res, a) => res.json({ result: await kostoma.cancelOffer(a, req.params.id) })));
+api.post('/offers/:id/paid', limiter(20, 60000), authed(async (req, res, a) => res.json({ result: await kostoma.shopMarkPaid(a, req.params.id, req.body || {}) })));
 api.post('/offers/:id/handover', limiter(20, 60000), authed(async (req, res, a) => res.json({ result: await kostoma.handover(a, req.params.id) })));
 
 // sponsored gift vouchers (NGOs and brands fund them; people claim goods at shops)

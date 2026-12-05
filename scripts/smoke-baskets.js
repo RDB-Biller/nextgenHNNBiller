@@ -52,6 +52,13 @@ const last = (to) => [...sms].reverse().find((s) => s.to === to);
   ok((await k.myVouchers(kofi)).some((v) => v.id === r.offer.id && v.status === 'offered'), 'the customer receives it as an offer to accept, decline or ask a sponsor');
   const b2 = await bk.create(kofi, { shop: shop.code, items: [{ inventoryId: look.items[1].id, qty: 1 }] }); await bk.decline(efua, shop.id, b2.id, { reason: 'Out of stock' });
   ok((await bk.mine(kofi)).find((x) => x.id === b2.id).status === 'declined' && /Out of stock/.test(last(kofi.phone).message), 'a shop can decline a basket with a reason');
+  // pay directly: mobile money or cash, the shop confirms
+  const pv = await k.createOffer(efua, { shopId: shop.id, customerPhone: kofi.phone, items: [{ name: 'Bar soap', category: 'soap_hygiene', qty: 1, price: 8 }] });
+  let cv = (await k.myVouchers(kofi)).find((x) => x.id === pv.id); ok(cv.payDirect && cv.payDirect.wallet.number === '+233244880001' && cv.payDirect.amount === 8, 'an offer shows the shop wallet and amount to pay directly, without interest');
+  cv = await k.payDirect(kofi, pv.id, { method: 'momo' }); ok(cv.status === 'payment_claimed' && /mobile money/.test(last(efua.phone).message), 'the customer says they paid by mobile money and the shop is told');
+  const sv0 = (await k.myShops(efua))[0].stats.sales; const mp = await k.shopMarkPaid(efua, pv.id, {}); ok(mp.status === 'paid' && (await k.myShops(efua))[0].stats.sales === sv0 + 1 && /confirmed your mobile money/.test(last(kofi.phone).message), 'the shop confirms it, the sale counts and the customer is told');
+  const cash = await k.createOffer(efua, { shopId: shop.id, customerPhone: kofi.phone, items: [{ name: 'Bar soap', category: 'soap_hygiene', qty: 1, price: 8 }] });
+  ok((await k.shopMarkPaid(efua, cash.id, { method: 'cash' })).status === 'paid', 'a shop can mark an open offer paid in cash at the counter');
   // edit items and shop details
   const inv = require('../src/services/kostomaInventory'); const list0 = await inv.inventoryOf(efua, shop.id); const rice = list0.find((x) => x.name === 'Rice 5kg');
   await inv.saveItem(efua, shop.id, { name: 'Rice 4.5kg', price: 58, category: 'food', replaces: rice.id }); const list1 = await inv.inventoryOf(efua, shop.id);

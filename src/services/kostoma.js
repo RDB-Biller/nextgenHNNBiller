@@ -44,7 +44,7 @@ const itemRule = (i, shop) => {
   return null;
 };
 const BLOCKED = /\b(alcohol|beer|wine|spirit|spirits|liquor|whisky|vodka|gin|tobacco|cigarette|cigarettes|gambl\w*|bet|betting|lotto|airtime|cash)\b/i;
-const TERMINAL = ['declined', 'cancelled', 'expired', 'reversed', 'closed', 'defaulted'];
+const TERMINAL = ['declined', 'cancelled', 'expired', 'reversed', 'closed', 'defaulted', 'paid'];
 
 const err = (status, message) => { const e = new Error(message); e.status = status; return e; };
 const now = () => new Date().toISOString();
@@ -232,19 +232,19 @@ async function createOffer(account, b = {}) {
   if (acct) await accounts.notifyPhone(phone, { title: 'Kostoma', message: `${shop.name} offers voucher ${no} for ${c.currency} ${amount.toFixed(2)}.`, kind: 'kostoma', ref: no }).catch(() => {});
   return shopSideView(v);
 }
-function shopSideView(v) { return { ratePct: v.ratePct || null, interest: v.interest || null, totalRepay: v.totalRepay || null, tenorDays: v.tenorDays, id: v.id, voucherNo: v.voucherNo, status: v.status, shop: v.shop.name, customer: { name: v.customer.name, phone: mask(v.customer.phone) }, items: v.items, amount: v.amount, currency: v.currency, termination: v.termination || null, expiresAt: v.expiresAt, history: v.history, nextStep: shopNext(v), createdAt: v.createdAt }; }
+function shopSideView(v) { return { payment: v.payment || null, ratePct: v.ratePct || null, interest: v.interest || null, totalRepay: v.totalRepay || null, tenorDays: v.tenorDays, id: v.id, voucherNo: v.voucherNo, status: v.status, shop: v.shop.name, customer: { name: v.customer.name, phone: mask(v.customer.phone) }, items: v.items, amount: v.amount, currency: v.currency, termination: v.termination || null, expiresAt: v.expiresAt, history: v.history, nextStep: shopNext(v), createdAt: v.createdAt }; }
 function shopNext(v) {
-  return { offered: 'Waiting for the customer to accept.', accepted: 'Waiting for the lender.', submitted: 'Waiting for the lender.', approved: 'The lender approved. Waiting for the funds to reach the customer\'s wallet.',
+  return { payment_claimed: `The customer says they paid by ${v.payment && v.payment.method === 'cash' ? 'cash' : 'mobile money'}. Check you received it, then mark it paid.`, paid: `Paid ${v.payment && v.payment.method === 'cash' ? 'in cash' : 'by mobile money'}.`, offered: 'Waiting for the customer to choose: credit, mobile money or cash.', accepted: 'Waiting for the lender.', submitted: 'Waiting for the lender.', approved: 'The lender approved. Waiting for the funds to reach the customer\'s wallet.',
     funded: v.termination === 'auto' ? 'Funds are locked in the customer\'s wallet. Hand over the goods, then press "Goods handed over".' : 'Funds are locked in the customer\'s wallet. Hand over the goods; the customer then approves your payment.',
     released: 'You have been paid to your merchant wallet.', closed: 'Repaid. Thank you.', declined: 'The lender declined.', cancelled: 'Cancelled.', expired: 'Expired.', reversed: 'The customer did not approve in time. The loan was returned.', defaulted: 'Not repaid.', disputed: 'The customer raised a problem. It is under review.' }[v.status] || '';
 }
 function customerView(v) {
-  return { ratePct: v.ratePct || null, interest: v.interest || null, totalRepay: v.totalRepay || null, id: v.id, voucherNo: v.voucherNo, status: v.status, shop: v.shop.name, shopWallet: { provider: v.shop.wallet.provider, number: mask(v.shop.wallet.number), name: v.shop.wallet.name }, items: v.items, amount: v.amount, currency: v.currency, tenorDays: v.tenorDays, termination: v.termination || null,
+  return { payDirect: ['offered', 'payment_claimed'].includes(v.status) ? { wallet: { provider: v.shop.wallet.provider, number: v.shop.wallet.number, name: v.shop.wallet.name }, amount: v.amount, reference: v.voucherNo } : null, payment: v.payment || null, ratePct: v.ratePct || null, interest: v.interest || null, totalRepay: v.totalRepay || null, id: v.id, voucherNo: v.voucherNo, status: v.status, shop: v.shop.name, shopWallet: { provider: v.shop.wallet.provider, number: mask(v.shop.wallet.number), name: v.shop.wallet.name }, items: v.items, amount: v.amount, currency: v.currency, tenorDays: v.tenorDays, termination: v.termination || null,
     consentText: v.status === 'offered' ? consentText(v, false) : (v.consent && v.consent.text) || null, autoText: v.status === 'offered' && v.autoOffered ? consentText(v, true) : null, expiresAt: v.expiresAt, locked: v.status === 'funded' ? { destination: v.shop.name, purpose: [...new Set(v.items.map((i) => CATEGORIES[i.category]))] } : null,
     repayments: v.repayments, history: v.history, createdAt: v.createdAt, nextStep: customerNext(v) };
 }
 function customerNext(v) {
-  return { offered: 'Review the goods and accept the voucher.', accepted: 'The lender is checking your request.', submitted: 'The lender is checking your request.', approved: 'Approved. The loan is on its way to your wallet.',
+  return { payment_claimed: `Waiting for ${v.shop.name} to confirm your ${v.payment && v.payment.method === 'cash' ? 'cash' : 'mobile money'} payment.`, paid: `Paid${v.payment && v.payment.method === 'cash' ? ' in cash' : ' by mobile money'}. No loan.`, offered: 'Choose how to pay: on credit, by mobile money or in cash.', accepted: 'The lender is checking your request.', submitted: 'The lender is checking your request.', approved: 'Approved. The loan is on its way to your wallet.',
     funded: v.termination === 'auto' ? 'The loan is locked in your wallet for this shop. It is paid to the shop when the shop confirms hand-over.' : 'Collect your goods, then approve the payment to the shop with your release code.', released: 'The shop has been paid. Repay on time to raise your limit.', closed: 'Fully repaid. Your limit may now be higher.', declined: 'The lender declined this request.', cancelled: 'Cancelled.', expired: 'This offer expired.', reversed: 'You did not approve in time, so the loan was returned.', defaulted: 'This voucher was not repaid.', disputed: 'Your problem is being reviewed.' }[v.status] || '';
 }
 const ownV = async (account, id) => { const v = await store.settings.get(VCH + id); if (!v || v.customer.phone !== account.phone) throw err(404, 'voucher_not_found'); return v; };
@@ -312,6 +312,30 @@ async function acceptByPhone(phone, id) {
   const acct = await accounts.byPhone(phone).catch(() => null);
   if (!acct) { const g = guestRoom(await vouchersOfCustomer(phone), v, cfg); if (!g.ok) throw err(403, g.reason); v.guest = true; await saveV(v); }
   return accept({ phone, phoneVerified: true }, id, { agree: true, ip: 'ussd' });
+}
+/* ---- paying an offer directly, without a loan: mobile money to the shop's wallet, or cash at the counter.
+ * The customer says how they paid; the shop confirms it received the money. HNN never holds it. */
+const METHODS = ['momo', 'cash'];
+async function claimPaid(v, method, via) {
+  if (!METHODS.includes(method)) throw err(422, 'Choose mobile money or cash.');
+  if (!['offered', 'payment_claimed'].includes(v.status)) throw err(409, 'This offer can no longer be paid directly.');
+  v.status = 'payment_claimed'; v.payment = { method, claimedAt: now(), via }; addEvent(v, 'payment_claimed', method); await saveV(v);
+  if (v.shop.ownerPhone) await tell(v.shop.ownerPhone, 'Kostoma', `${first(v.customer.name) || mask(v.customer.phone)} says they paid ${v.currency} ${v.amount.toFixed(2)} ${method === 'cash' ? 'in cash' : 'by mobile money'} for ${v.voucherNo}. Check it, then mark it paid in My shop.`, v.voucherNo);
+  return v;
+}
+async function payDirect(account, id, { method } = {}) { const v = await ownV(account, id); await claimPaid(v, method, 'app'); return customerView(v); }
+async function guestPayDirect(t, { method } = {}) { const v = await byViewToken(t); await claimPaid(v, method, 'link'); return guestView(t); }
+async function payDirectByPhone(phone, id, method) { const v = await store.settings.get(VCH + id); if (!v || v.customer.phone !== phone) throw err(404, 'voucher_not_found'); await claimPaid(v, method, 'ussd'); return customerView(v); }
+async function undoClaim(account, id) { const v = await ownV(account, id); if (v.status !== 'payment_claimed') throw err(409, 'Nothing to undo.'); v.status = 'offered'; v.payment = null; addEvent(v, 'payment_claim_withdrawn'); await saveV(v); return customerView(v); }
+/** The shop confirms it received the money (also straight from an open offer, for cash at the counter). */
+async function shopMarkPaid(account, id, { method } = {}) {
+  const v = await shopV(account, id); if (!['offered', 'payment_claimed'].includes(v.status)) throw err(409, 'This offer cannot be marked paid now.');
+  const m = METHODS.includes(method) ? method : (v.payment && v.payment.method) || 'cash';
+  v.status = 'paid'; v.payment = { ...(v.payment || {}), method: m, confirmedAt: now() }; addEvent(v, 'paid_direct', m); await saveV(v);
+  const sh = await store.settings.get(SHOP + v.shop.id); if (sh) { sh.stats.sales += 1; sh.stats.volume = round2(sh.stats.volume + v.amount); await saveShop(sh); }
+  await tell(v.customer.phone, 'Kostoma', `${v.shop.name} confirmed your ${m === 'cash' ? 'cash' : 'mobile money'} payment of ${v.currency} ${v.amount.toFixed(2)} (${v.voucherNo}). Thank you.`, v.voucherNo);
+  if (v.basketId) { const b = await store.settings.get('kostoma:bsk:' + v.basketId); if (b) { b.paid = true; await store.settings.set('kostoma:bsk:' + v.basketId, b); } }
+  return shopSideView(v);
 }
 async function setSuperAdmin(phone, on, shopId) { const cfg = await getConfig(); if (shopId) { const sh = await store.settings.get(SHOP + shopId); if (!sh) throw err(404, 'shop_not_found'); phone = sh.ownerPhone || sh.claimPhone; } const ph = dial(phone); if (!validPhone(ph)) throw err(422, 'Enter a valid phone number.'); const list = new Set(cfg.superAdmins || []); if (on) list.add(ph); else list.delete(ph); await setConfig({ superAdmins: [...list] }); return { superAdmins: [...list] }; }
 
@@ -436,5 +460,5 @@ async function sweep() {
   return { expired, reversed };
 }
 
-module.exports = { updateShop, acceptByPhone, guestView, guestCode, guestAccept, guestDecline, guestRelease, setSuperAdmin, _internal: { shopCode, itemRule, PHARMACY_ONLY, err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first }, CATEGORIES, getConfig, setConfig, rotateSecret, checkSecret, hookUrls, catalogue, createShop, myShops, setShopOptions, approveShop, createOffer, myVouchers, getMine, shopVouchers, getShopVoucher, cancelOffer, accept, declineOffer,
+module.exports = { payDirect, guestPayDirect, payDirectByPhone, undoClaim, shopMarkPaid, updateShop, acceptByPhone, guestView, guestCode, guestAccept, guestDecline, guestRelease, setSuperAdmin, _internal: { shopCode, itemRule, PHARMACY_ONLY, err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first }, CATEGORIES, getConfig, setConfig, rotateSecret, checkSecret, hookUrls, catalogue, createShop, myShops, setShopOptions, approveShop, createOffer, myVouchers, getMine, shopVouchers, getShopVoucher, cancelOffer, accept, declineOffer,
   recordDecision, recordFunded, recordRepayment, packetByNo, release, handover, dispute, rewardsOf, cashoutRequest, cashoutConfirm, listAll, adminGet, adminShops, simulate, sweep, _setPostImplForTests };
