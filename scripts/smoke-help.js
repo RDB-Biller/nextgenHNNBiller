@@ -64,6 +64,20 @@ const tokenOf = (m, kind) => new RegExp(`/${kind}/([a-z0-9]+)`).exec(m)[1];
   e = await rej(help.submitReceipt(RT1, { amount: 10, items: 'again' })); ok(e && e.status === 409, 'a receipt link works once');
   ok((await help.bView(T1)).receipt.amount === 78.5 && (await help.get(kwame, r1.id)).status === 'completed', 'the receipt shows on the benefactor page and the request is complete');
 
+  // items picked from the shop's list: price fixed by the shop, benefactor sends the same or more
+  const inv = require('../src/services/kostomaInventory'); await inv.saveItem(efua, shop.id, { name: 'Rice 5kg', price: 60, category: 'food' }); await inv.saveItem(efua, shop.id, { name: 'Omo 1kg', price: 20, category: 'soap_hygiene' });
+  const lk = await help.shopLookup(kwame, shop.id); ok(lk.name === 'Efua Provisions' && lk.items.length === 2 && lk.currency === 'GHS', 'a person can look a shop up by code and see its items and prices');
+  const lk2 = await help.shopLookup(kwame, '0241330001'); ok(lk2.id === shop.id, 'or by the shop\'s phone number');
+  e = await rej(help.create(kwame, { shop: shop.id, items: [{ inventoryId: 'i_nope', qty: 1 }], benefactor: BEN })); ok(e && e.status === 422, 'an item that is not on the shop\'s list is refused');
+  e = await rej(help.create(kwame, { shop: shop.id, items: [{ inventoryId: lk.items[0].id, qty: 0 }], benefactor: BEN })); ok(e && e.status === 422, 'a quantity of zero is refused');
+  const r7 = await help.create(kwame, { shop: shop.id, items: [{ inventoryId: lk.items.find((i) => i.name === 'Rice 5kg').id, qty: 2, price: 1 }, { inventoryId: lk.items.find((i) => i.name === 'Omo 1kg').id, qty: 1 }], benefactor: BEN });
+  ok(r7.amount === 140 && r7.lines.length === 2 && r7.lines[0].price === 60, 'the amount is worked out from the shop\'s prices; a price sent by the app is ignored (2 × 60 + 20)');
+  const T7 = tokenOf(lastTo('+447700900123').message, 'give'); const v7 = await help.bView(T7); ok(v7.itemBased && v7.lines[0].qty === 2, 'the benefactor sees each item with quantity and price');
+  e = await rej(help.bQuote(T7, { amount: 100, payCurrency: 'GHS' })); ok(e && e.status === 422 && /at least/.test(e.message), 'the benefactor cannot send less than the items cost');
+  await help.bChoose(T7, { mode: 'to_shop', amount: 150, payCurrency: 'GHS' }); const d7 = await store.settings.get('help:req:' + r7.id); ok(d7.need.paidAmount === 150, 'the benefactor can send more than the items cost');
+  await help.sandboxPay(T7, 'delivered'); const rv7 = await help.submitReceipt(d7.receipt.token, { amount: 140, items: '2 rice, 1 omo' }); ok(rv7.done, 'the shop receipts the items');
+  e = await rej(help.create(kwame, { shop: shop.id, benefactor: BEN })); ok(e && e.status === 422, 'with no items and no amount the request is refused');
+
   // to the person, receipt independent
   const r2 = await help.create(kwame, { shop: shop.id, amount: 40, summary: 'School books', benefactor: { ...BEN, name: 'Uncle Joe' } });
   const T2 = tokenOf(lastTo('+447700900123').message, 'give'); await help.bChoose(T2, { mode: 'to_person', payCurrency: 'GHS' });

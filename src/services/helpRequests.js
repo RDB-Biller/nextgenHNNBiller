@@ -37,7 +37,7 @@ const brand = (p) => (p === 'insurecredit' ? 'InsureCredit' : 'Kostoma');
 const clip = (s, n) => String(s || '').trim().slice(0, n);
 
 const requesterView = (r) => ({
-  id: r.id, no: r.no, product: r.product, status: r.status, summary: r.need.summary, items: r.need.items || [], amount: r.need.amount, currency: r.need.currency,
+  id: r.id, no: r.no, product: r.product, status: r.status, summary: r.need.summary, items: r.need.items || [], lines: r.need.lines || [], amount: r.need.amount, currency: r.need.currency,
   recipientName: r.need.recipient ? r.need.recipient.name : null, benefactor: { name: r.benefactor.name, phone: mask(r.benefactor.phone), country: r.benefactor.country },
   evidence: r.evidence, mode: r.mode, paid: r.payment ? { amount: r.payment.quote.amount, currency: r.payment.quote.currency, status: r.payment.status } : null,
   receipt: r.receipt && r.receipt.at ? { at: r.receipt.at, amount: r.receipt.amount, note: r.receipt.note, number: r.receipt.number } : null,
@@ -56,7 +56,7 @@ function nextFor(r) {
   })[r.status];
 }
 const benefactorView = (r) => ({
-  no: r.no, brand: brand(r.product), status: r.status, requesterFirstName: first(r.requester.name), need: r.need.summary, items: r.need.items || [], amount: r.need.amount, currency: r.need.currency,
+  no: r.no, brand: brand(r.product), status: r.status, requesterFirstName: first(r.requester.name), need: r.need.summary, items: r.need.items || [], lines: r.need.lines || [], itemBased: !!r.need.itemBased, amount: r.need.amount, currency: r.need.currency,
   recipient: r.need.recipient ? { name: r.need.recipient.name, kind: r.need.recipient.kind } : null, canPayShop: !!r.need.recipient, evidence: r.evidence, mode: r.mode, benefactorName: r.benefactor.name,
   payment: r.payment ? { quote: r.payment.quote, status: r.payment.status, testMode: !!r.payment.testMode, payUrl: r.payment.payUrl || null } : null,
   receipt: r.receipt && r.receipt.at ? { at: r.receipt.at, amount: r.receipt.amount, items: r.receipt.items, note: r.receipt.note, number: r.receipt.number, by: r.receipt.by } : null,
@@ -76,13 +76,30 @@ async function needFromKostoma(account, b) {
     return { need: { summary: `Everyday goods from ${v.shop.name}`, items: v.items.map((i) => `${i.qty} × ${i.name}`), amount: v.amount, currency: v.currency, recipient: { kind: 'shop', id: v.shop.id, name: v.shop.name, wallet: v.shop.wallet, phone: v.shop.ownerPhone || null, country: v.shop.country || null } },
       evidence: declined ? { type: 'loan_declined', source: 'Kostoma', ref: v.voucherNo, at: (v.history.find((h) => h.type === 'declined') || {}).at || null, verifiedBy: 'HNN' } : null, ref: v.voucherNo };
   }
-  const key = String(b.shop || '').trim(); if (!key) throw err(422, 'Say which shop the help is for: its code or its phone number.');
-  const shops = await allOf('kostoma:shop:'); const ph = dial(key);
-  const s = shops.find((x) => x.status === 'active' && (x.id === key || x.ownerPhone === ph));
-  if (!s) throw err(404, 'We could not find an active Kostoma shop with that code or phone number.');
-  const cur = (kc.countries[s.country] || {}).currency || 'GHS'; const amt = round2(b.amount); if (!(amt > 0)) throw err(422, 'Enter how much you need.');
+  const s = await findShop(b.shop); const cur = (kc.countries[s.country] || {}).currency || 'GHS';
+  const recipient = { kind: 'shop', id: s.id, name: s.name, wallet: s.wallet, phone: s.ownerPhone || null, country: s.country };
+  const picks = Array.isArray(b.items) ? b.items.filter((x) => x && x.inventoryId) : [];
+  if (picks.length) {
+    // Prices come from the shop's own list. The person can only change how many.
+    const inv = new Map((s.inventory || []).map((x) => [x.id, x])); const lines = [];
+    for (const p of picks.slice(0, 30)) { const x = inv.get(p.inventoryId); if (!x) throw err(422, 'One of the items is no longer on the shop\'s list. Refresh and try again.'); const qty = Math.round(Number(p.qty)); if (!(qty >= 1 && qty <= 99)) throw err(422, `How many ${x.name}? Choose between 1 and 99.`); lines.push({ name: x.name, qty, price: x.price, brand: x.brand || '' }); }
+    const amount = round2(lines.reduce((a, l) => a + l.qty * l.price, 0));
+    return { need: { summary: clip(b.summary, 200) || `Items from ${s.name}`, items: lines.map((l) => `${l.qty} × ${l.name}`), lines, amount, currency: cur, itemBased: true, recipient }, evidence: null, ref: null };
+  }
+  if (s.inventoryOnly || (s.inventory || []).length) { if (s.inventoryOnly) throw err(422, `${s.name} sells from a fixed list. Pick the items you need.`); }
+  const amt = round2(b.amount); if (!(amt > 0)) throw err(422, 'Pick the items you need, or enter how much you need.');
   const what = clip(b.summary, 200); if (what.length < 3) throw err(422, 'Say what you need, for example "food and soap for the week".');
-  return { need: { summary: what, items: [], amount: amt, currency: cur, recipient: { kind: 'shop', id: s.id, name: s.name, wallet: s.wallet, phone: s.ownerPhone || null, country: s.country } }, evidence: null, ref: null };
+  return { need: { summary: what, items: [], amount: amt, currency: cur, recipient }, evidence: null, ref: null };
+}
+async function findShop(raw) {
+  const key = String(raw || '').trim(); if (!key) throw err(422, 'Say which shop the help is for: its code or its phone number.');
+  const shops = await allOf('kostoma:shop:'); const ph = dial(key);
+  const s = shops.find((x) => x.status === 'active' && (x.id === key || x.ownerPhone === ph || x.claimPhone === ph)); if (!s) throw err(404, 'We could not find an active Kostoma shop with that code or phone number.'); return s;
+}
+/** The person looks up a shop to see its items and prices before asking. */
+async function shopLookup(account, q) {
+  await open(); const s = await findShop(q); const cfg = await k.getConfig();
+  return { id: s.id, name: s.name, area: s.area, country: s.country, currency: (cfg.countries[s.country] || {}).currency || 'GHS', listOnly: !!s.inventoryOnly, items: (s.inventory || []).map((i) => ({ id: i.id, name: i.name, category: i.category, categoryLabel: k.CATEGORIES[i.category], price: i.price, brand: i.brand || '' })) };
 }
 async function needFromInsureCredit(account, b) {
   const credit = require('./insurecredit'); const no = String(b.ref || '').replace(/\D/g, ''); if (!no) throw err(422, 'Choose the offer this help is for.');
@@ -131,7 +148,10 @@ async function bView(t) {
   const r = await expireIf(await byToken(t)); if (!r.openedAt) { r.openedAt = now(); ev(r, 'opened'); await save(r); await tell(r.requester.phone, brand(r.product), `${r.benefactor.name} opened your request ${r.no}.`, r.no); }
   const v = benefactorView(r); v.payCurrencies = (await ap.getConfig()).payCurrencies; return v;
 }
-async function bQuote(t, { amount, payCurrency } = {}) { const r = await byToken(t); const amt = amount === undefined ? r.need.amount : round2(amount); if (!(amt > 0 && amt <= r.need.amount)) throw err(422, `Choose an amount up to ${money(r.need.amount, r.need.currency)}.`); return ap.quote({ amount: amt, currency: r.need.currency, payCurrency }); }
+// For a list of items the benefactor sends the same amount or more (the prices are the shop's). Other requests can be part-paid.
+const amountOk = (r, amt) => (r.need.itemBased ? amt >= r.need.amount && amt <= r.need.amount * 10 : amt > 0 && amt <= r.need.amount);
+const amountMsg = (r) => (r.need.itemBased ? `Send at least ${money(r.need.amount, r.need.currency)}, the cost of the items. You can send more.` : `Choose an amount up to ${money(r.need.amount, r.need.currency)}.`);
+async function bQuote(t, { amount, payCurrency } = {}) { const r = await byToken(t); const amt = amount === undefined ? r.need.amount : round2(amount); if (!amountOk(r, amt)) throw err(422, amountMsg(r)); return ap.quote({ amount: amt, currency: r.need.currency, payCurrency }); }
 async function bChoose(t, { mode, amount, payCurrency } = {}) {
   const r = await expireIf(await byToken(t)); if (r.status !== 'awaiting_benefactor') throw err(409, r.status === 'expired' ? 'This request has expired.' : 'This request has already been answered.');
   if (mode === 'decline') { r.status = 'declined'; ev(r, 'declined'); await save(r); await tell(r.requester.phone, brand(r.product), `${r.benefactor.name} could not help with ${r.no} this time. You can ask someone else.`, r.no); return benefactorView(r); }
@@ -165,7 +185,7 @@ async function sandboxPay(t, status) { const r = await byToken(t); const c = awa
 
 // ---- the shop's receipt (the token in the receipt link is the credential)
 async function rByToken(t) { const id = await store.settings.get(RTOK + String(t || '')); const r = id && await store.settings.get(REQ + id); if (!r) throw err(404, 'This receipt link is not valid.'); return r; }
-async function rView(t) { const r = await rByToken(t); return { no: r.no, brand: brand(r.product), forName: first(r.requester.name), need: r.need.summary, items: r.need.items || [], currency: r.need.currency, amountPaid: r.need.paidAmount || null, ready: ['delivered', 'received'].includes(r.status), done: r.status === 'completed', status: r.status, receipt: r.receipt.at ? { at: r.receipt.at, amount: r.receipt.amount } : null, shop: r.need.recipient ? r.need.recipient.name : null }; }
+async function rView(t) { const r = await rByToken(t); return { no: r.no, brand: brand(r.product), forName: first(r.requester.name), need: r.need.summary, items: r.need.items || [], lines: r.need.lines || [], currency: r.need.currency, amountPaid: r.need.paidAmount || null, ready: ['delivered', 'received'].includes(r.status), done: r.status === 'completed', status: r.status, receipt: r.receipt.at ? { at: r.receipt.at, amount: r.receipt.amount } : null, shop: r.need.recipient ? r.need.recipient.name : null }; }
 async function submitReceipt(t, b = {}) {
   const r = await rByToken(t); if (r.status === 'completed') throw err(409, 'A receipt was already sent.'); if (!['delivered', 'received'].includes(r.status)) throw err(409, 'The money has not been delivered yet. Try again when the person has it.');
   const amt = round2(b.amount); if (!(amt > 0) || amt > r.need.paidAmount + 0.005) throw err(422, `Enter the amount on the receipt, up to ${money(r.need.paidAmount, r.need.currency)}.`);
@@ -177,4 +197,4 @@ async function submitReceipt(t, b = {}) {
 
 async function sweep() { let n = 0; for (const r of await allOf(REQ)) if (r.status === 'awaiting_benefactor' && Date.now() > Date.parse(r.expiresAt)) { r.status = 'expired'; ev(r, 'expired'); await save(r); n++; await tell(r.requester.phone, brand(r.product), `Your request ${r.no} expired without an answer. You can ask again.`, r.no); } return { expired: n }; }
 async function adminList() { return (await allOf(REQ)).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, 300).map((r) => ({ id: r.id, no: r.no, product: r.product, status: r.status, requester: r.requester.phone, benefactor: `${r.benefactor.name} ${r.benefactor.phone}`, amount: r.need.amount, currency: r.need.currency, mode: r.mode, evidence: !!r.evidence, createdAt: r.createdAt })); }
-module.exports = { status, create, list, get, cancel, resend, confirmReceived, bView, bQuote, bChoose, onPayment, sandboxPay, rView, submitReceipt, sweep, adminList, _internal: { giveLink, receiptLink } };
+module.exports = { status, shopLookup, create, list, get, cancel, resend, confirmReceived, bView, bQuote, bChoose, onPayment, sandboxPay, rView, submitReceipt, sweep, adminList, _internal: { giveLink, receiptLink } };

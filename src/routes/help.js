@@ -23,6 +23,7 @@ api.use(express.json({ limit: '50kb' }));
 api.use(limiter(120, 60000));
 api.get('/status', wrap(async (_q, res) => res.json({ result: await help.status() })));
 // the person asking
+api.get('/shops/lookup', limiter(30, 60000), authed(async (req, res, a) => res.json({ result: await help.shopLookup(a, req.query.q) })));
 api.get('/requests', authed(async (_q, res, a) => res.json({ result: await help.list(a) })));
 api.post('/requests', limiter(10, 60000), authed(async (req, res, a) => res.status(201).json({ result: await help.create(a, req.body || {}) })));
 api.get('/requests/:id', authed(async (req, res, a) => res.json({ result: await help.get(a, req.params.id) })));
