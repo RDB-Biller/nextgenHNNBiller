@@ -110,6 +110,12 @@ async function requestWithdrawal(token, { amount, code } = {}) {
   const record = await savings.byTokenOrThrow(token); if (record.status === 'closed') throw err(409, 'This plan is closed.');
   if (!(record.secure && record.secure.pinHash)) throw err(409, 'Set your withdrawal PIN first.');
   await savings.checkVerification(record.patient.phone, code);
+  return issueWithdrawal(record, amount);
+}
+async function issueWithdrawal(record, amount) {
+  const c = await getConfig(); if (!c.enabled) throw err(404, 'Hospital withdrawals are not open yet.');
+  if (c.emergency.active) throw err(409, 'Emergency mode: online withdrawals are paused. Go to your own hospital and withdraw with your PIN.');
+  const channels = Object.keys(CHANNELS).filter((k) => c.channels[k].enabled); if (!channels.length) throw err(409, 'No withdrawal point is switched on yet.');
   const amt = round2(amount); const cap = c.offlineMode ? c.withdrawal.offlineMaxPerWithdrawal : c.withdrawal.maxPerWithdrawal;
   if (!(amt > 0)) throw err(422, 'Enter the amount you need.'); if (amt > cap) throw err(422, `The most you can take at once is GHS ${cap}.`);
   const bal = await balanceOf(record); if (amt > bal.available) throw err(422, `You have GHS ${bal.available.toFixed(2)} available.`);
@@ -121,6 +127,13 @@ async function requestWithdrawal(token, { amount, code } = {}) {
   await store.settings.set(WD + w.id, w); await store.settings.set(CODE + otc, w.id);
   await messaging.send({ channel: 'sms', to: record.patient.phone, body: `${record.programme || 'BirthPrep'}: your cash withdrawal code is ${otc} for GHS ${amt.toFixed(2)} at ${record.facility}. Use it with your PIN within ${c.withdrawal.codeTtlHours} hours. Never share your PIN.`, tenant: null }).catch(() => {});
   return wView(w);
+}
+/** USSD: the network vouches for the phone; the saver's PIN is the second factor. The withdrawal code still goes by text. */
+async function requestWithdrawalByPin(planNo, phone, { amount, pin } = {}) {
+  const record = await store.savingsPlans.byPlanNo(String(planNo)); if (!record || messaging.normalizePhone(record.patient.phone) !== messaging.normalizePhone(phone)) throw err(404, 'plan_not_found');
+  if (!(record.secure && record.secure.pinHash)) throw err(409, 'Set your withdrawal PIN in the app first.');
+  if (record.secure.pinHash !== sha(`${record.planNo}|${pin}`)) throw err(401, 'Wrong PIN.');
+  return issueWithdrawal(record, amount);
 }
 async function cancelWithdrawal(token, ref) { const record = await savings.byTokenOrThrow(token); const w = (await withdrawalsOf(record.planNo)).find((x) => x.ref === ref); if (!w || !open(w)) throw err(409, 'This withdrawal cannot be cancelled.'); w.status = 'cancelled'; w.history.push({ at: now(), type: 'cancelled' }); await store.settings.set(WD + w.id, w); return wView(w); }
 
@@ -227,4 +240,4 @@ async function edgeSnapshotForTerminal(channel, terminalId, device) { const c = 
 async function edgeSyncForTerminal(channel, terminalId, body) { const c = await getConfig(); const t = c.terminals.find((x) => x.id === String(terminalId || '') && x.channel === channel); if (!t) throw err(403, 'This terminal is not registered with HNN.'); return edgeSync(t.tenantId, { ...body, device: t.id }); }
 async function edgeLog() { return (await allOf(EDGE)).sort((a, b) => (a.issuedAt < b.issuedAt ? 1 : -1)).slice(0, 200).map((x) => ({ snapshotId: x.snapshotId, tenantId: x.tenantId, device: x.device, issuedAt: x.issuedAt, savers: Object.keys(x.allowances).length, synced: x.synced, flags: x.flags, lastSyncAt: x.lastSyncAt || null })); }
 
-module.exports = { edgeSnapshot, edgeSync, edgeSnapshotForTerminal, edgeSyncForTerminal, edgeLog, sendPlanCode, CHANNELS, getConfig, setConfig, adminConfig, rotateSecret, checkSecret, publicStatus, savingsView, setPin, requestWithdrawal, cancelWithdrawal, redeem, deposit, checkTransfer, balanceOf, adminList, facilityList };
+module.exports = { requestWithdrawalByPin, edgeSnapshot, edgeSync, edgeSnapshotForTerminal, edgeSyncForTerminal, edgeLog, sendPlanCode, CHANNELS, getConfig, setConfig, adminConfig, rotateSecret, checkSecret, publicStatus, savingsView, setPin, requestWithdrawal, cancelWithdrawal, redeem, deposit, checkTransfer, balanceOf, adminList, facilityList };

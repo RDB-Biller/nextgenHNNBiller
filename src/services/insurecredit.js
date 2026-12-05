@@ -236,7 +236,7 @@ async function publicView(app, { markOpened = false } = {}) {
     applicationNo: app.appNo, status: expired ? 'expired' : app.status, facility: app.facility, currency: app.currency,
     patientFirstName: firstName(app.patient?.name), phoneHint: maskPhone(app.patient?.phone),
     amount: app.amount, loanCap: app.cap, overCap: app.overCap, loanableAmount: app.loanable,
-    overCapPolicy: p.overCapPolicy, expiresAt: app.expiresAt, live: product.status === 'live', terms: app.terms || null,
+    overCapPolicy: p.overCapPolicy, expiresAt: app.expiresAt, live: product.status === 'live', terms: app.terms || null, sponsor: { enabled: !!(await require('./apRemit').getConfig()).enabled },
     design: designOf(p, product),
     ussd: p.ussdEnabled ? { code: p.ussdCode, instructions: `Dial ${p.ussdCode} and enter application number ${app.appNo}.` } : null,
     funderChannels: p.funderChannels,
@@ -546,6 +546,16 @@ async function share(token, { name, email: to, phone, relationship, consent: agr
   return publicView(app);
 }
 
+/** Ask a sponsor to pay instead of borrowing, from the offer link. A code texted to the patient's phone proves it is them. */
+async function sponsorCode(token) { const app = await byTokenOrThrow(token); const r = await require('./savingsPlans').startVerification(app.patient.phone); return { sent: !!r.sent, to: maskPhone(app.patient.phone), ...(r.codeSandbox ? { codeSandbox: r.codeSandbox } : {}) }; }
+async function askSponsor(token, { code, name, phone, country } = {}) {
+  const app = await byTokenOrThrow(token);
+  if (['approved', 'cancelled'].includes(app.status)) throw err(409, 'This offer is closed.');
+  await require('./savingsPlans').checkVerification(app.patient.phone, code);
+  const r = await require('./helpRequests').createByPhone(app.patient.phone, { product: 'insurecredit', ref: app.appNo, benefactor: { name, phone, country }, requesterName: app.patient?.name || '' });
+  addEvent(app, 'sponsor_asked', { ref: r.no }); await store.credits.update(app);
+  return { ok: true, no: r.no, sponsor: r.benefactor };
+}
 async function revokeShare(token, shareId) {
   const app = await byTokenOrThrow(token);
   const s = (app.shares || []).find((x) => x.id === shareId);
@@ -824,7 +834,7 @@ async function runAutoSend() {
   return out;
 }
 
-module.exports = {
+module.exports = { sponsorCode, askSponsor,
   HARD_CAP, PARAMS, check, DESIGNS, SMS_STYLES, CONSENT_TEXT,
   getSettings, rotateSecret, checkSecret, hookUrls, parseAppNo, loanable, renderSms,
   createOffer, view, consent, apply, share, revokeShare, shareView, recordDecision, verifyByAppNo, ussd,

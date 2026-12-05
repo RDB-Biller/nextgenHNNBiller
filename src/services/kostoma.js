@@ -205,7 +205,7 @@ async function createOffer(account, b = {}) {
   if (selfTest) v.selfTest = true; if (b.basketId) v.basketId = b.basketId;
   v.viewToken = crypto.randomBytes(12).toString('base64url'); addEvent(v, 'offered'); await saveV(v); await store.settings.set(NO + no, { id: v.id }); await store.settings.set(VTOK + v.viewToken, v.id);
   const acct = await accounts.byPhone(phone);
-  await sms(phone, `${shop.name} offers you a Kostoma voucher ${no} for ${c.currency} ${amount.toFixed(2)}. See it and accept or decline here: ${appUrl()}/#/o/${v.viewToken}. Valid ${cfg.offerTtlHours} hours.`);
+  await sms(phone, `${shop.name} offers you a Kostoma voucher ${no} for ${c.currency} ${amount.toFixed(2)}. See it and accept or decline here: ${appUrl()}/#/o/${v.viewToken}${await ussdHint()}. Valid ${cfg.offerTtlHours} hours.`);
   if (acct) await accounts.notifyPhone(phone, { title: 'Kostoma', message: `${shop.name} offers voucher ${no} for ${c.currency} ${amount.toFixed(2)}.`, kind: 'kostoma', ref: no }).catch(() => {});
   return shopSideView(v);
 }
@@ -260,6 +260,7 @@ async function declineOffer(account, id) { const v = await ownV(account, id); if
 // ------------------------------------------------------------------ offers opened from the text message (no account needed to look)
 // The SMS link carries a private token. Anyone holding it can SEE the offer; accepting needs a code texted to the customer's
 // phone. People without an account can accept up to a limit (amount and number), then they create a free account.
+const ussdHint = async () => { try { const u = await require('./ussdHub').getConfig(); return u.enabled && u.serviceCode && u.products.kostoma ? ` No data? Dial ${u.serviceCode}.` : ''; } catch (_e) { return ''; } };
 async function byViewToken(t) { const id = await store.settings.get(VTOK + String(t || '')); const v = id && await store.settings.get(VCH + id); if (!v) throw err(404, 'This link is not valid.'); return v; }
 async function guestView(t) {
   const v = await byViewToken(t); const cfg = await getConfig(); const acct = await accounts.byPhone(v.customer.phone).catch(() => null); const g = guestRoom(await vouchersOfCustomer(v.customer.phone), v, cfg);
@@ -282,6 +283,13 @@ async function guestAccept(t, { code, agree, ip } = {}) {
 }
 async function guestDecline(t) { const v = await byViewToken(t); await declineOffer({ phone: v.customer.phone }, v.id); return guestView(t); }
 async function guestRelease(t, { code } = {}) { const v = await byViewToken(t); await release({ phone: v.customer.phone }, v.id, { code }); return guestView(t); }
+/** USSD and SMS: the network vouches for the number. Customers without an account stay within the first-time limits. */
+async function acceptByPhone(phone, id) {
+  const v = await store.settings.get(VCH + id); if (!v || v.customer.phone !== phone) throw err(404, 'voucher_not_found'); const cfg = await getConfig();
+  const acct = await accounts.byPhone(phone).catch(() => null);
+  if (!acct) { const g = guestRoom(await vouchersOfCustomer(phone), v, cfg); if (!g.ok) throw err(403, g.reason); v.guest = true; await saveV(v); }
+  return accept({ phone, phoneVerified: true }, id, { agree: true, ip: 'ussd' });
+}
 async function setSuperAdmin(phone, on, shopId) { const cfg = await getConfig(); if (shopId) { const sh = await store.settings.get(SHOP + shopId); if (!sh) throw err(404, 'shop_not_found'); phone = sh.ownerPhone || sh.claimPhone; } const ph = dial(phone); if (!validPhone(ph)) throw err(422, 'Enter a valid phone number.'); const list = new Set(cfg.superAdmins || []); if (on) list.add(ph); else list.delete(ph); await setConfig({ superAdmins: [...list] }); return { superAdmins: [...list] }; }
 
 // ------------------------------------------------------------------ lender callbacks (secret path) and the sandbox simulator
@@ -405,5 +413,5 @@ async function sweep() {
   return { expired, reversed };
 }
 
-module.exports = { guestView, guestCode, guestAccept, guestDecline, guestRelease, setSuperAdmin, _internal: { shopCode, itemRule, PHARMACY_ONLY, err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first }, CATEGORIES, getConfig, setConfig, rotateSecret, checkSecret, hookUrls, catalogue, createShop, myShops, setShopOptions, approveShop, createOffer, myVouchers, getMine, shopVouchers, getShopVoucher, cancelOffer, accept, declineOffer,
+module.exports = { acceptByPhone, guestView, guestCode, guestAccept, guestDecline, guestRelease, setSuperAdmin, _internal: { shopCode, itemRule, PHARMACY_ONLY, err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first }, CATEGORIES, getConfig, setConfig, rotateSecret, checkSecret, hookUrls, catalogue, createShop, myShops, setShopOptions, approveShop, createOffer, myVouchers, getMine, shopVouchers, getShopVoucher, cancelOffer, accept, declineOffer,
   recordDecision, recordFunded, recordRepayment, packetByNo, release, handover, dispute, rewardsOf, cashoutRequest, cashoutConfirm, listAll, adminGet, adminShops, simulate, sweep, _setPostImplForTests };

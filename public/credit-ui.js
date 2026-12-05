@@ -81,26 +81,36 @@
     return { amountBlock, apply, closed, can };
   }
 
+  function sponsorHtml(v) {
+    if (!(v.sponsor && v.sponsor.enabled) || ['approved', 'cancelled', 'expired'].includes(v.status)) return '';
+    return `<div class="ic-card" id="sp_card"><h2 style="margin:0 0 6px;font-size:18px">${v.status === 'declined' ? 'Ask a sponsor to pay instead' : 'Rather have a sponsor pay?'}</h2>
+      <p class="muted" style="margin:0 0 10px;font-size:14px">No loan. A relative, employer or well-wisher, at home or abroad, pays ${esc(v.facility)} directly or sends you the money. They see exactly what it is for.</p>
+      <label class="ic-lab">Their name<input id="sp_name" autocomplete="off"/></label>
+      <label class="ic-lab">Their mobile number<input id="sp_phone" inputmode="tel" placeholder="+44 7700 900123"/></label>
+      <p class="muted" style="margin:2px 0 8px;font-size:12px">Include the country code if they live abroad.</p>
+      <div id="sp_codebox" hidden><p class="muted" id="sp_sent" style="font-size:13px;margin:0 0 6px"></p><label class="ic-lab">Code we texted you<input id="sp_code" inputmode="numeric" maxlength="6"/></label></div>
+      <button class="ic-btn ghost" id="sp_go" type="button">Ask my sponsor</button></div>`;
+  }
   function layout(v) {
     const d = v.design; const o = offerBody(v); const variant = d.variant;
     const rep = v.report ? `<div class="ic-card"><details ${variant === 'compact' ? '' : 'open'}><summary>Your micro medical report (sent with your application)</summary>${reportHtml(v.report)}</details></div>` : '';
     const stat = statusCard(v);
     const share = v.live || v.demo ? (v.overCap || v.overCapPolicy === 'partial_and_share' || v.status === 'declined' ? shareForm(v) : '') : '';
     if (variant === 'story') {
-      return `${head(v)}<div class="ic-hero"><h1>${esc(d.headline)}</h1>${o.amountBlock.replace(/class="muted"/g, 'style="color:#fff;opacity:.85;margin:0;font-size:13px"')}</div>${stat}${o.apply}${rep}${v.ussd ? `<div class="ic-card">${ussdHtml(v)}</div>` : ''}${share}${foot(v)}`;
+      return `${head(v)}<div class="ic-hero"><h1>${esc(d.headline)}</h1>${o.amountBlock.replace(/class="muted"/g, 'style="color:#fff;opacity:.85;margin:0;font-size:13px"')}</div>${stat}${o.apply}${sponsorHtml(v)}${rep}${v.ussd ? `<div class="ic-card">${ussdHtml(v)}</div>` : ''}${share}${foot(v)}`;
     }
     if (variant === 'stepper') {
       const n = state.step; const steps = ['Offer', 'Report', 'Apply'];
       const bar = `<div class="ic-steps">${steps.map((_, i) => `<span class="${i <= n ? 'on' : ''}"></span>`).join('')}</div><p class="eyebrow" style="color:var(--ac)">Step ${n + 1} of 3 · ${steps[n]}</p>`;
       let body;
-      if (o.closed) body = stat;
+      if (o.closed) body = stat + sponsorHtml(v);
       else if (n === 0) body = `<div class="ic-card"><h2 style="margin:0 0 6px;font-size:20px">${esc(d.headline)}</h2>${o.amountBlock}</div><button class="ic-btn" data-step="1" type="button">Continue</button>`;
       else if (n === 1) body = `${rep || '<div class="ic-card muted">No report attached.</div>'}<button class="ic-btn" data-step="2" type="button">Looks right, continue</button><button class="ic-btn ghost" data-step="0" type="button" style="margin-top:8px">Back</button>`;
-      else body = `${o.apply || ''}${ussdHtml(v) ? `<div class="ic-card">${ussdHtml(v)}</div>` : ''}<button class="ic-btn ghost" data-step="1" type="button">Back</button>`;
+      else body = `${o.apply || ''}${sponsorHtml(v)}${ussdHtml(v) ? `<div class="ic-card">${ussdHtml(v)}</div>` : ''}<button class="ic-btn ghost" data-step="1" type="button">Back</button>`;
       return `${head(v)}${bar}${body}${n === 0 || o.closed ? share : ''}${foot(v)}`;
     }
     // classic + compact
-    return `${head(v)}<div class="ic-card"><h2 style="margin:0 0 6px;font-size:${variant === 'compact' ? 17 : 22}px">${esc(d.headline)}</h2>${o.amountBlock}</div>${stat}${o.apply}${rep}${v.ussd ? `<div class="ic-card">${ussdHtml(v)}</div>` : ''}${share}${foot(v)}`;
+    return `${head(v)}<div class="ic-card"><h2 style="margin:0 0 6px;font-size:${variant === 'compact' ? 17 : 22}px">${esc(d.headline)}</h2>${o.amountBlock}</div>${stat}${o.apply}${sponsorHtml(v)}${rep}${v.ussd ? `<div class="ic-card">${ussdHtml(v)}</div>` : ''}${share}${foot(v)}`;
   }
 
   function paint(v) {
@@ -125,6 +135,18 @@
         if (r.redirectUrl) { location.href = r.redirectUrl; return; }
         paint(await api(encodeURIComponent(Q.get('t'))));
       } catch (e) { toast(e.message); ap.disabled = false; }
+    });
+    const sp = root.querySelector('#sp_go');
+    if (sp) sp.addEventListener('click', async () => {
+      const g = (id) => root.querySelector('#' + id).value.trim(); const box = root.querySelector('#sp_codebox');
+      if (v.demo) return toast('Preview only: nothing is sent');
+      if (g('sp_name').length < 2 || g('sp_phone').length < 9) return toast('Enter your sponsor\'s name and mobile number');
+      sp.disabled = true;
+      try {
+        if (box.hidden) { const r = await api(`${encodeURIComponent(Q.get('t'))}/sponsor-code`, {}); root.querySelector('#sp_sent').textContent = `We texted a code to ${r.to}.${r.codeSandbox ? ' Test code: ' + r.codeSandbox : ''}`; box.hidden = false; sp.textContent = 'Send to my sponsor'; sp.disabled = false; return; }
+        const r = await api(`${encodeURIComponent(Q.get('t'))}/sponsor`, { code: g('sp_code'), name: g('sp_name'), phone: g('sp_phone') });
+        root.querySelector('#sp_card').innerHTML = `<h2 style="margin:0 0 6px;font-size:18px">Sent to ${esc(r.sponsor.name)}</h2><p class="muted" style="margin:0;font-size:14px">Request ${esc(r.no)}. They have a text with a link showing exactly what it is for. We will text you their answer.</p>`;
+      } catch (e) { toast(e.message); sp.disabled = false; }
     });
     const sh = root.querySelector('#sh_go');
     if (sh) sh.addEventListener('click', async () => {

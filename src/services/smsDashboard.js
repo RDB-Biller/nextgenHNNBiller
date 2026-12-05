@@ -190,6 +190,7 @@ async function recordInbound(b = {}) {
   if (text) {
     try {
       const result = (await outreach.handleInboundText(from, text))
+        || (await require('./ussdHub').handleSms({ from, text }))
         || (await clinicalLinks.handleInboundReply({ from, text, channel: 'sms' }))
         || (await campaigns.handleInboundReply({ from, text, channel: 'sms' }))
         || (await verification.handleInboundReply({ from, text, channel: 'sms' }));

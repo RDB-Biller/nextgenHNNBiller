@@ -117,16 +117,16 @@ async function needFromInsureCredit(account, b) {
 async function create(account, b = {}) {
   const c = await open(); const product = b.product === 'insurecredit' ? 'insurecredit' : 'kostoma';
   if (!(account.phone && account.phoneVerified)) throw err(403, 'Confirm your mobile number first, so your benefactor knows the request is from you.');
-  const mineOpen = (await allOf(REQ)).filter((r) => r.requester.id === String(account._id) && ACTIVE.includes(r.status));
+  const mineOpen = (await allOf(REQ)).filter((r) => isMine(r, account) && ACTIVE.includes(r.status));
   if (mineOpen.length >= c.maxOpenPerRequester) throw err(429, 'You have several open requests already. Wait for an answer or cancel one.');
   const bn = clip(b.benefactor && b.benefactor.name, 60); const bp = dial(b.benefactor && b.benefactor.phone);
   if (bn.length < 2) throw err(422, 'Enter your benefactor\'s name.'); if (!validPhone(bp)) throw err(422, 'Enter your benefactor\'s mobile number with the country code if they live abroad, for example +44 7700 900123.');
   if (bp === account.phone) throw err(422, 'Your benefactor needs a different number from yours.');
   const src = product === 'insurecredit' ? await needFromInsureCredit(account, b) : await needFromKostoma(account, b);
-  if ((await allOf(REQ)).some((r) => r.requester.id === String(account._id) && ACTIVE.includes(r.status) && src.ref && r.need.ref === src.ref)) throw err(409, 'You already asked someone to help with this.');
+  if ((await allOf(REQ)).some((r) => isMine(r, account) && ACTIVE.includes(r.status) && src.ref && r.need.ref === src.ref)) throw err(409, 'You already asked someone to help with this.');
   const payout = { provider: clip(b.payout && b.payout.provider, 30) || 'mobile money', number: dial((b.payout && b.payout.number) || account.phone) };
   if (!validPhone(payout.number)) throw err(422, 'Enter the mobile money number where you would like to receive money.');
-  const r = { id: rid('hr'), no: `HR-${crypto.randomInt(100000, 1000000)}`, product, token: token(14), requester: { id: String(account._id), name: `${account.first_name || ''} ${account.last_name || ''}`.trim(), phone: account.phone, country: clip(b.country, 2).toUpperCase() || null, payout },
+  const r = { id: rid('hr'), no: `HR-${crypto.randomInt(100000, 1000000)}`, product, token: token(14), requester: { id: account._id ? String(account._id) : null, name: `${account.first_name || ''} ${account.last_name || ''}`.trim(), phone: account.phone, country: clip(b.country, 2).toUpperCase() || null, payout },
     need: { ...src.need, ref: src.ref }, evidence: src.evidence, benefactor: { name: bn, phone: bp, email: clip(b.benefactor.email, 120) || null, country: clip(b.benefactor.country, 2).toUpperCase() || null, relationship: clip(b.benefactor.relationship, 40) || null },
     mode: null, status: 'awaiting_benefactor', payment: null, receipt: { token: token(14), at: null }, history: [], createdAt: now(), expiresAt: new Date(Date.now() + c.requestTtlDays * 86400000).toISOString() };
   ev(r, 'requested'); await save(r); await store.settings.set(TOK + r.token, r.id); await store.settings.set(RTOK + r.receipt.token, r.id);
@@ -266,4 +266,6 @@ async function dSubmit(t, b = {}) {
   return dViewOf(r);
 }
 
-module.exports = { facilityCreate, facilityList, facilityGet, facilityCancel, facilityResend, dView, dSubmit, status, shopLookup, create, list, get, cancel, resend, confirmReceived, bView, bQuote, bChoose, onPayment, sandboxPay, rView, submitReceipt, sweep, adminList, _internal: { giveLink, receiptLink } };
+/** USSD and SMS: the network vouches for the phone number, so the person is identified by it alone. */
+async function createByPhone(phone, b = {}) { return create({ _id: null, phone: dial(phone), phoneVerified: true, first_name: b.requesterName || '', last_name: '' }, b); }
+module.exports = { createByPhone, facilityCreate, facilityList, facilityGet, facilityCancel, facilityResend, dView, dSubmit, status, shopLookup, create, list, get, cancel, resend, confirmReceived, bView, bQuote, bChoose, onPayment, sandboxPay, rView, submitReceipt, sweep, adminList, _internal: { giveLink, receiptLink } };

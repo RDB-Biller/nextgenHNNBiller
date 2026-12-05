@@ -62,6 +62,13 @@ router.post('/:token/share', strict, async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+router.post('/:token/sponsor-code', strict, async (req, res, next) => {
+  try { res.json(await credit.sponsorCode(req.params.token)); } catch (e) { next(e); }
+});
+router.post('/:token/sponsor', strict, async (req, res, next) => {
+  try { const b = req.body || {}; res.json(await credit.askSponsor(req.params.token, { code: b.code, name: b.name, phone: b.phone, country: b.country })); } catch (e) { next(e); }
+});
+
 router.post('/:token/shares/:shareId/revoke', async (req, res, next) => {
   try { res.json(await credit.revokeShare(req.params.token, req.params.shareId)); } catch (e) { next(e); }
 });
