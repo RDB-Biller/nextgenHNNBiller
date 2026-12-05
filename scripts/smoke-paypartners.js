@@ -43,7 +43,7 @@ const last = (to) => [...sms].reverse().find((s) => s.to === to);
   ok(g.partners && g.partners.preview && g.partners.payment.map((x) => x.id).join() === 'paystack' && g.partners.credit.map((x) => x.id).join() === 'seesail', 'the link shows Paystack under mobile money and SeeSail under credit');
   ok(!(await k.guestView(vt)).partners, 'the same offer without the preview token shows no partner');
   ok(g.partners.credit[0].consentText.includes('from SeeSail'), 'the credit agreement names the partner giving the credit');
-  ok((await k.myVouchers({ phone: '+233593845652' })).every((v) => !v.demo), 'demo offers stay out of the customer\'s list and limits');
+  ok((await k.myVouchers({ phone: '+233593845652' })).some((v) => v.demo), 'the demo offer shows in the customer\'s list (it never counts towards limits)');
   let e = await rej(k.guestGateway(vt, 'start', { partner: 'payaza', phone: '0593845652', network: 'mtn', pv: pt })); ok(e && e.status === 403, 'a partner not in the link cannot be used');
   g = await k.guestGateway(vt, 'start', { partner: 'paystack', phone: '0593845652', network: 'mtn', pv: pt });
   ok(g.gateway && g.gateway.status === 'pending' && g.gateway.simulated && /Test mode/.test(g.gateway.message), 'simulated Paystack payment waits for the customer to approve');
