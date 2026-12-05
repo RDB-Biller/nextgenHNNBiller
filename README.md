@@ -1238,3 +1238,15 @@ An NGO or a brand funds a campaign and issues electronic vouchers (a code texted
 - **Kostoma** covers non-prescription products and cosmetics. A pharmacy registers as a pharmacy shop (licence number required, checked at approval); only pharmacies can sell the "Non-prescription health products" category on a voucher, and cosmetics are open to any shop. Prescription medicines are refused with a pointer to InsureCredit (keyword guard; the licence and operator approval are the real control).
 - **InsureCredit** covers prescription and insured bills (a hospital, insurer or pharmacy bill with its micro medical report).
 - **insurecredit.hnnworld.com** is the same Biller service with a second domain. `GET /` on that host shows `public/insurecredit-home.html`; the applicant pages (`/c/<token>`, `/n/<token>`, `/credit/`) already work on any host. Set `INSURECREDIT_PUBLIC_URL=https://insurecredit.hnnworld.com` (after DNS and the certificate work) so texted links use that address. `INSURECREDIT_HOST` overrides the host the landing page answers to.
+
+## Ask someone to help (benefactor requests) and AP Remittance
+
+Across Kostoma and InsureCredit, a person can ask a benefactor (relative, employer, charity, well-wisher, here or abroad) to cover a need instead of taking a loan. People whose loan was declined are prompted to ask, and the request then carries the decline as evidence verified by HNN.
+
+- Requester API (account token): `/help/api/requests` (GET, POST), `/requests/:id`, `/cancel`, `/resend`, `/received`.
+- Benefactor page `/give/<token>` and API `/help/api/b/<token>` (view, quote, choose pay-the-shop / pay-the-person / decline). The token is the credential.
+- Shop receipt page `/receipt/<token>` and API `/help/api/r/<token>`: the shop (any shop, when the money went to the person) sends the benefactor a receipt directly.
+- Money moves through **AP Remittance** (`src/services/apRemit.js`). The real partner (PayAngel) is never named in anything public until the partner allows its brand. Sandbox is the default: it simulates the partner and shows a "Pretend I paid" button.
+- Master Control: `/api/platform/ap-remit/config` (GET/PUT: `enabled`, `sandbox`, `partner {baseUrl, apiKey, merchantId}`, `payCurrencies`, `feePct`, `rates {"GBP>GHS": 16}`), `/secret/rotate`, `/requests`.
+- Partner contract (HNN's proposal, not confirmed): we call `POST {baseUrl}/quotes` and `POST {baseUrl}/transfers` (Bearer key, `x-apremit-signature` HMAC); the partner calls back `POST /ap-remit-hooks/<secret>/status {reference, status: paid|delivered|failed, partnerRef}`. When the real API is known only `live()` in `apRemit.js` changes.
+- `npm run smoke:help` covers the whole flow.

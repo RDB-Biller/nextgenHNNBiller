@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><meta name="robots" content="noindex"/>
+<title>Someone asked for your help</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet"/>
+<style>
+:root{--ac:#0E5C4A;--ink:#14231e;--muted:#5b6b64;--line:#dfe6e1;--bg:#f6f8f5}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.55 Inter,system-ui,sans-serif}
+.wrap{max-width:560px;margin:0 auto;padding:0 18px 50px}header{background:var(--ac);color:#fff;padding:18px 0}header .wrap{padding-bottom:0}
+.brand{font:600 22px Fraunces,Georgia,serif}h1{font:600 1.7rem/1.15 Fraunces,Georgia,serif;margin:22px 0 8px}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0}.amt{font:600 2rem Fraunces,Georgia,serif;color:var(--ac)}
+.note{font-size:.9rem;color:var(--muted)}.ev{background:#e4efe9;border-radius:12px;padding:12px 14px;margin:14px 0}.ev b{display:block}
+.btn{display:block;width:100%;text-align:center;text-decoration:none;background:var(--ac);color:#fff;border:0;border-radius:12px;padding:15px 18px;font:600 1.05rem Inter,sans-serif;cursor:pointer;margin-top:10px}.btn.out{background:#fff;color:var(--ac);border:1.5px solid var(--ac)}.btn[disabled]{opacity:.55}
+.opt{display:block;width:100%;text-align:left;background:#fff;border:2px solid var(--line);border-radius:14px;padding:14px 16px;margin:10px 0;cursor:pointer;font:inherit}.opt[aria-pressed=true]{border-color:var(--ac);background:#eef6f2}.opt b{display:block}.opt span{color:var(--muted);font-size:.93rem}
+label{display:block;font-weight:600;margin:14px 0 6px}input,select{width:100%;font:inherit;padding:12px 13px;border:2px solid var(--line);border-radius:10px;min-height:48px;background:#fff}
+.err{color:#9c2a1a;font-size:.93rem;margin:8px 0 0}.test{background:#fbeccb;border-radius:10px;padding:12px 14px;margin:12px 0;font-size:.95rem}.link{background:none;border:0;color:var(--ac);text-decoration:underline;font:inherit;cursor:pointer;padding:8px 0}
+:focus-visible{outline:3px solid #e0a800;outline-offset:2px}[hidden]{display:none!important}ul{margin:6px 0 0;padding-left:20px}.q{font-size:.95rem;color:var(--ink);background:#f6f8f5;border-radius:10px;padding:10px 12px;margin-top:10px}
+</style></head><body>
+<header><div class="wrap"><div class="brand" id="brand">Someone asked for your help</div></div></header>
+<main class="wrap" id="app"><p class="note" style="margin-top:24px">Loading…</p></main>
+<script>
+(function(){var T=location.pathname.split("/").filter(Boolean).pop(),app=document.getElementById("app"),D=null,mode=null;
+function esc(t){return String(t==null?"":t).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+function money(a,c){try{return new Intl.NumberFormat("en",{style:"currency",currency:c,maximumFractionDigits:2}).format(a)}catch(e){return c+" "+a}}
+function api(p,b){return fetch("/help/api/b/"+T+p,{method:b?"POST":"GET",headers:{"Content-Type":"application/json"},body:b?JSON.stringify(b):undefined}).then(function(r){return r.json().catch(function(){return {}}).then(function(d){if(!r.ok)throw new Error(d.error||"Something went wrong. Please try again.");return d})},function(){throw new Error("Could not connect. Check your data and try again.")})}
+function load(){return api("").then(function(d){D=d;draw()}).catch(function(e){app.innerHTML='<h1>This link does not work</h1><p class="note">'+esc(e.message)+' Ask the person to send it again.</p>'})}
+function head(){document.getElementById("brand").textContent=D.brand;document.title=D.requesterFirstName+" asked for your help";
+ var ev=D.evidence?'<div class="ev"><b>Verified by HNN</b>'+esc(D.requesterFirstName)+' applied for a loan through '+esc(D.evidence.source)+' and the lender could not approve it'+(D.evidence.at?' on '+esc(new Date(D.evidence.at).toLocaleDateString()):'')+'. That is why they are asking you instead.</div>':"";
+ var items=D.items&&D.items.length?"<ul>"+D.items.map(function(i){return"<li>"+esc(i)+"</li>"}).join("")+"</ul>":"";
+ return '<h1>'+esc(D.requesterFirstName)+' is asking for your help</h1><div class="card"><div class="note">For</div><div><b>'+esc(D.need)+'</b></div>'+items+'<div class="amt" style="margin-top:8px">'+esc(money(D.amount,D.currency))+'</div>'+(D.recipient?'<div class="note">at '+esc(D.recipient.name)+'</div>':"")+'</div>'+ev}
+function foot(){return '<p class="note" style="margin-top:22px">Payments are made through '+esc(D.partnerName)+'. Opening this page costs nothing. HNN never holds your money and will never ask for your PIN or password.</p>'}
+function draw(){var h=head(),s=D.status;
+ if(s==="awaiting_benefactor"){app.innerHTML=h+form()+foot();wire();return}
+ if(s==="awaiting_payment"||s==="paid"){var p=D.payment||{},q=p.quote||{};
+  app.innerHTML=h+'<div class="card"><b>'+(D.mode==="to_shop"?"Paying "+esc(D.recipient.name)+" directly":"Sending to "+esc(D.requesterFirstName))+'</b><div class="note">You pay '+esc(money(q.total,q.payCurrency))+' ('+esc(money(q.payAmount,q.payCurrency))+' + '+esc(money(q.fee,q.payCurrency))+' fee) so that '+esc(money(q.amount,q.currency))+' is delivered.</div>'+
+  (p.testMode?'<div class="test">Test mode: payments are not live yet, so no money moves. Tap below to pretend the payment went through.</div><button class="btn" id="sim">Pretend I paid</button>':(p.payUrl?'<a class="btn" href="'+esc(p.payUrl)+'">Pay now</a>':'<p class="note">Your payment is being processed.</p>'))+'</div>'+foot();
+  var b=document.getElementById("sim");if(b)b.onclick=function(){b.disabled=true;api("/sandbox-pay",{status:"delivered"}).then(function(d){D=d;draw()}).catch(function(e){b.disabled=false;alert(e.message)})};return}
+ if(s==="delivered"||s==="received"){app.innerHTML=h+'<div class="card"><b>Delivered. Thank you.</b><p class="note" style="margin-bottom:0">'+(D.mode==="to_shop"?esc(D.recipient.name)+" has been paid and will serve "+esc(D.requesterFirstName)+". ":esc(D.requesterFirstName)+" has the money. ")+'The shop will send you a receipt, and it will show here and by text.</p></div><button class="btn out" id="rf">Refresh</button>'+foot();document.getElementById("rf").onclick=load;return}
+ if(s==="completed"){var r=D.receipt||{};app.innerHTML=h+'<div class="card"><b>Receipt from '+esc(r.by)+'</b><div class="amt">'+esc(money(r.amount,D.currency))+'</div><div>'+esc(r.items)+'</div>'+(r.number?'<div class="note">Receipt number '+esc(r.number)+'</div>':"")+(r.note?'<div class="q">'+esc(r.note)+'</div>':"")+'<p class="note" style="margin-bottom:0">'+esc(new Date(r.at).toLocaleString())+'</p></div><p>Thank you for helping '+esc(D.requesterFirstName)+'.</p>'+foot();return}
+ var msg={declined:"You said you could not help this time. Thank you for looking.",cancelled:"This request was cancelled.",expired:"This request has expired."}[s]||"This request is closed.";app.innerHTML=h+'<div class="card">'+esc(msg)+'</div>'}
+function form(){var cs=(D.payCurrencies||[D.currency]).map(function(c){return'<option value="'+c+'"'+(c===D.currency?" selected":"")+'>'+c+'</option>'}).join("");
+ return '<h2 style="font:600 1.25rem Fraunces,serif;margin:22px 0 4px">How would you like to help?</h2>'+
+ (D.canPayShop?'<button class="opt" data-m="to_shop" aria-pressed="false"><b>Pay '+esc(D.recipient.name)+' directly</b><span>The shop is paid and serves '+esc(D.requesterFirstName)+'. The shop sends you the receipt.</span></button>':"")+
+ '<button class="opt" data-m="to_person" aria-pressed="false"><b>Send the money to '+esc(D.requesterFirstName)+'</b><span>They buy it themselves. The shop sends you the receipt afterwards.</span></button>'+
+ '<div id="more" hidden><label for="amt">How much (in '+esc(D.currency)+')</label><input id="amt" inputmode="decimal" value="'+D.amount+'"/><label for="pc">You pay in</label><select id="pc">'+cs+'</select><div class="q" id="qt">Working out the cost…</div><p class="err" id="e" role="alert" hidden></p><button class="btn" id="go">Continue</button></div>'+
+ '<button class="link" id="no">I cannot help this time</button>'}
+function quote(){var a=parseFloat(document.getElementById("amt").value),pc=document.getElementById("pc").value,qt=document.getElementById("qt"),e=document.getElementById("e");e.hidden=true;
+ if(!(a>0)){qt.textContent="Enter an amount.";return}
+ api("/quote",{amount:a,payCurrency:pc}).then(function(q){qt.innerHTML='You pay <b>'+esc(money(q.total,q.payCurrency))+'</b> in total ('+esc(money(q.payAmount,q.payCurrency))+' + '+esc(money(q.fee,q.payCurrency))+' fee). '+esc(money(q.amount,q.currency))+' is delivered.'+(q.payCurrency!==q.currency?' Rate: 1 '+q.payCurrency+' = '+q.rate+' '+q.currency+(q.indicative?' (test rate).':'.'):"")}).catch(function(x){qt.textContent="";e.textContent=x.message;e.hidden=false})}
+function wire(){var opts=[].slice.call(document.querySelectorAll(".opt"));opts.forEach(function(o){o.onclick=function(){mode=o.getAttribute("data-m");opts.forEach(function(x){x.setAttribute("aria-pressed",x===o?"true":"false")});document.getElementById("more").hidden=false;quote()}});
+ document.getElementById("amt").oninput=function(){clearTimeout(wire.t);wire.t=setTimeout(quote,350)};document.getElementById("pc").onchange=quote;
+ document.getElementById("go").onclick=function(){var b=this,e=document.getElementById("e");b.disabled=true;e.hidden=true;api("/choose",{mode:mode,amount:parseFloat(document.getElementById("amt").value),payCurrency:document.getElementById("pc").value}).then(function(d){return load()}).catch(function(x){e.textContent=x.message;e.hidden=false;b.disabled=false})};
+ document.getElementById("no").onclick=function(){if(confirm("Tell "+D.requesterFirstName+" you cannot help this time?"))api("/choose",{mode:"decline"}).then(load)}}
+load()})();
+</script></body></html>

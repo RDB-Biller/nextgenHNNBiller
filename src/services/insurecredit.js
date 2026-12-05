@@ -677,7 +677,7 @@ async function recordDecision(appNoRaw, { decision, approvedAmount, reference, r
   const product = await productOf(app);
   const text = d === 'approved'
     ? `InsureCredit: your micro-loan of GHS ${n2(app.decision.approvedAmount)} for your bill at ${app.facility} was approved (ref ${app.appNo}). ConfirmU will contact you about repayment.`
-    : `InsureCredit: ConfirmU could not approve your micro-loan this time (ref ${app.appNo}).${product ? ' You can still ask the hospital about other ways to pay.' : ''}`;
+    : `InsureCredit: ConfirmU could not approve your micro-loan this time (ref ${app.appNo}).${product ? ' You can still ask the hospital about other ways to pay, or ask a relative or well-wisher to help: sign in at your InsureCredit page and choose Ask someone to help.' : ''}`;
   const r = await messaging.send({ channel: 'sms', to: app.patient.phone, body: text, tenant });
   addEvent(app, r.ok ? 'decision_sms_sent' : 'decision_sms_failed', r.ok ? undefined : r.error);
   await store.credits.update(app);

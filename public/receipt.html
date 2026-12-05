@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><meta name="robots" content="noindex"/>
+<title>Send the receipt</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet"/>
+<style>
+:root{--ac:#0E5C4A;--ink:#14231e;--muted:#5b6b64;--line:#dfe6e1;--bg:#f6f8f5}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.55 Inter,system-ui,sans-serif}
+.wrap{max-width:540px;margin:0 auto;padding:0 18px 50px}header{background:var(--ac);color:#fff;padding:18px 0}.brand{font:600 22px Fraunces,Georgia,serif}h1{font:600 1.6rem/1.15 Fraunces,Georgia,serif;margin:22px 0 8px}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0}.note{font-size:.92rem;color:var(--muted)}label{display:block;font-weight:600;margin:14px 0 6px}
+input,textarea{width:100%;font:inherit;padding:12px 13px;border:2px solid var(--line);border-radius:10px;min-height:48px}.btn{display:block;width:100%;background:var(--ac);color:#fff;border:0;border-radius:12px;padding:15px;font:600 1.05rem Inter,sans-serif;cursor:pointer;margin-top:16px}.btn[disabled]{opacity:.55}.err{color:#9c2a1a;font-size:.93rem}.ok{background:#e4efe9;border-radius:12px;padding:14px}:focus-visible{outline:3px solid #e0a800;outline-offset:2px}[hidden]{display:none!important}
+</style></head><body><header><div class="wrap"><div class="brand" id="brand">Receipt</div></div></header><main class="wrap" id="app"><p class="note" style="margin-top:24px">Loading…</p></main>
+<script>
+(function(){var T=location.pathname.split("/").filter(Boolean).pop(),app=document.getElementById("app");
+function esc(t){return String(t==null?"":t).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+function money(a,c){try{return new Intl.NumberFormat("en",{style:"currency",currency:c,maximumFractionDigits:2}).format(a)}catch(e){return c+" "+a}}
+function api(b){return fetch("/help/api/r/"+T,{method:b?"POST":"GET",headers:{"Content-Type":"application/json"},body:b?JSON.stringify(b):undefined}).then(function(r){return r.json().catch(function(){return {}}).then(function(d){if(!r.ok)throw new Error(d.error||"Something went wrong.");return d})},function(){throw new Error("Could not connect. Check your data and try again.")})}
+function draw(d){document.getElementById("brand").textContent=d.brand;
+ if(d.done){app.innerHTML='<h1>Receipt sent</h1><div class="ok">The benefactor has the receipt for '+esc(money(d.receipt.amount,d.currency))+'. Thank you.</div>';return}
+ if(!d.ready){app.innerHTML='<h1>Not ready yet</h1><p class="note">The money for '+esc(d.forName)+' ('+esc(d.no)+') has not been delivered yet. Open this link again once '+esc(d.forName)+' or the benefactor tells you it has arrived.</p>';return}
+ app.innerHTML='<h1>Send the receipt to the benefactor</h1><p class="note">'+esc(d.forName)+' was helped with: '+esc(d.need)+'. Up to '+esc(money(d.amountPaid,d.currency))+' was paid. Your receipt goes straight to the person who paid.</p><form class="card" id="f" novalidate>'+
+ '<label for="am">Amount on your receipt ('+esc(d.currency)+')</label><input id="am" inputmode="decimal"/><label for="it">What was bought</label><textarea id="it" rows="3" placeholder="Rice 5kg, cooking oil, soap"></textarea><label for="rn">Your receipt number (optional)</label><input id="rn"/><label for="nt">A short note (optional)</label><input id="nt" maxlength="200"/><p class="err" id="e" role="alert" hidden></p><button class="btn" id="go">Send receipt</button></form>';
+ document.getElementById("f").onsubmit=function(ev){ev.preventDefault();var b=document.getElementById("go"),e=document.getElementById("e");b.disabled=true;e.hidden=true;
+  api({amount:parseFloat(document.getElementById("am").value),items:document.getElementById("it").value,receiptNumber:document.getElementById("rn").value,note:document.getElementById("nt").value}).then(draw).catch(function(x){e.textContent=x.message;e.hidden=false;b.disabled=false})}}
+api().then(draw).catch(function(e){app.innerHTML='<h1>This link does not work</h1><p class="note">'+esc(e.message)+'</p>'})})();
+</script></body></html>

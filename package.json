@@ -13,6 +13,7 @@
     "smoke:messaging-live": "node scripts/smoke-messaging-live.js",
     "smoke:insurecredit": "node scripts/smoke-insurecredit.js",
     "smoke:kostoma": "node scripts/smoke-kostoma.js",
+    "smoke:help": "node scripts/smoke-help.js",
     "smoke:ai-adjudication": "node scripts/smoke-ai-adjudication.js",
     "smoke:savings": "node scripts/smoke-savings.js",
     "smoke:patient-accounts": "node scripts/smoke-patient-accounts.js",
