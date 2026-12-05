@@ -109,6 +109,11 @@ async function bulkShops(b = {}) {
   }
   return { dryRun: dry, shops: summary, created: summary.filter((x) => x.action === 'created').length, updated: summary.filter((x) => x.action === 'updated').length, rejected: summary.filter((x) => !x.action).length, errors };
 }
+async function clearForShop(account, shopId) { const s = await shopOwned(account, shopId); const n = (s.inventory || []).length; s.inventory = []; await saveShop(s); return { removed: n }; }
+async function adminShopOf(id) { const s = await store.settings.get(SHOP + id); if (!s) throw err(404, 'shop_not_found'); return s; }
+async function adminSaveItem(id, b = {}) { const s = await adminShopOf(id); const it = cleanItem(b, s, 'bulk'); const l = s.inventory || (s.inventory = []); if (b.replaces && b.replaces !== it.id) { const old = l.findIndex((x) => x.id === b.replaces); if (old >= 0) l.splice(old, 1); } const at = l.findIndex((x) => x.id === it.id); if (at >= 0) l[at] = it; else { if (l.length >= MAX_ITEMS) throw err(422, `A shop can have at most ${MAX_ITEMS} items.`); l.push(it); } await saveShop(s); return itemView(it); }
+async function adminRemoveItem(id, itemId) { const s = await adminShopOf(id); s.inventory = (s.inventory || []).filter((x) => x.id !== itemId); await saveShop(s); return { ok: true }; }
+async function adminClearItems(id) { const s = await adminShopOf(id); const n = (s.inventory || []).length; s.inventory = []; await saveShop(s); return { removed: n }; }
 async function adminShopInventory(id) { const s = await store.settings.get(SHOP + id); if (!s) throw err(404, 'shop_not_found'); return { inventoryOnly: !!s.inventoryOnly, items: (s.inventory || []).map(itemView) }; }
 async function adminImportShop(id, b = {}) { const s0 = await store.settings.get(SHOP + id); if (!s0) throw err(404, 'shop_not_found'); const s = b.dryRun ? structuredClone(s0) : s0; const r = applyItems(s, tableRows(b), { mode: b.mode === 'replace' ? 'replace' : 'merge', source: 'bulk' }); if (b.inventoryOnly !== undefined) s.inventoryOnly = !!b.inventoryOnly; if (!b.dryRun) await saveShop(s); return { ...r, total: s.inventory.length, saved: !b.dryRun }; }
 
@@ -136,4 +141,4 @@ async function applyPriceList(id, b = {}) {
   }
   return { shops: touched, itemsPerShop: p.items.length, skippedItems: skipped, mode };
 }
-module.exports = { inventoryOf, saveItem, removeItem, importForShop, seedShop, bulkShops, adminShopInventory, adminImportShop, setPriceList, priceLists, deletePriceList, applyPriceList, _internal: { catKey, num, applyItems } };
+module.exports = { clearForShop, adminSaveItem, adminRemoveItem, adminClearItems, inventoryOf, saveItem, removeItem, importForShop, seedShop, bulkShops, adminShopInventory, adminImportShop, setPriceList, priceLists, deletePriceList, applyPriceList, _internal: { catKey, num, applyItems } };

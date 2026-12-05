@@ -137,7 +137,7 @@ function passportOf(vs, cc, cfg) {
 async function claimIfOwner(s, account) { if (s && !s.ownerId && s.claimPhone && account.phone && account.phoneVerified !== false && account.phone === s.claimPhone) { s.ownerId = String(account._id); s.ownerPhone = account.phone; await saveShop(s); } return s; }
 const shopOwned = async (account, id) => { const s = await claimIfOwner(await store.settings.get(SHOP + id), account); if (!s || s.ownerId !== String(account._id)) throw err(404, 'shop_not_found'); return s; };
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; const shopCode = (s) => { if (!s.code) { let c = ''; const h = crypto.createHash('sha256').update(s.id).digest(); for (let i = 0; i < 6; i++) c += CODE_CHARS[h[i] % CODE_CHARS.length]; s.code = c; } return s.code; };
-function shopView(s) { return { code: shopCode(s), id: s.id, kind: s.kind || 'store', licence: s.licence || '', name: s.name, area: s.area, country: s.country, status: s.status, wallet: { provider: s.wallet.provider, number: mask(s.wallet.number), name: s.wallet.name }, cashout: s.cashout, stats: s.stats, rate: s.rate || null, itemCount: (s.inventory || []).length, inventoryOnly: !!s.inventoryOnly, createdAt: s.createdAt }; }
+function shopView(s) { return { payPartner: s.payPartner || 'auto', code: shopCode(s), id: s.id, kind: s.kind || 'store', licence: s.licence || '', name: s.name, area: s.area, country: s.country, status: s.status, wallet: { provider: s.wallet.provider, number: mask(s.wallet.number), name: s.wallet.name }, cashout: s.cashout, stats: s.stats, rate: s.rate || null, itemCount: (s.inventory || []).length, inventoryOnly: !!s.inventoryOnly, createdAt: s.createdAt }; }
 
 // ------------------------------------------------------------------ catalogue
 async function catalogue(phone) {
@@ -170,6 +170,7 @@ async function updateShop(account, id, b = {}) {
   if (b.area !== undefined) s.area = String(b.area).trim().slice(0, 80);
   if (b.kind !== undefined) { s.kind = b.kind === 'pharmacy' ? 'pharmacy' : 'store'; }
   if (b.licence !== undefined) s.licence = String(b.licence).trim().slice(0, 40);
+  if (b.payPartner !== undefined) { const ch = await require('./payPartners').paymentChoices(); if (b.payPartner !== 'auto' && !ch.choices.some((x) => x.id === b.payPartner)) throw err(422, 'That payment option is not available.'); s.payPartner = b.payPartner; }
   if (s.kind === 'pharmacy' && (s.licence || '').length < 3) throw err(422, 'Enter your pharmacy licence or registration number.');
   let walletChanged = false;
   if (b.wallet) {
@@ -183,6 +184,25 @@ async function updateShop(account, id, b = {}) {
   if (walletChanged && cfg.shopApproval === 'manual' && s.status === 'active') { s.status = 'pending'; note = 'Saved. Because the wallet changed, the shop waits for approval again before new vouchers.'; }
   await saveShop(s); if (walletChanged && s.ownerPhone) await tell(s.ownerPhone, 'Kostoma', `The payment wallet for ${s.name} was changed to ${s.wallet.provider} ${mask(s.wallet.number)}. If this was not you, contact HNN now.`);
   return { ...shopView(s), note };
+}
+/** What "Click to Pay" uses at this shop: HNN's default, or a partner the owner picked. */
+async function payOptions(account, id) { const s = await shopOwned(account, id); const ch = await require('./payPartners').paymentChoices(); const P2 = require('./payPartners').LIST; return { current: s.payPartner || 'auto', defaultName: P2[ch.default].name, choices: ch.choices }; }
+/** Master Control edits any shop: details, the wallet (in full), status, list-only, and the payment option. */
+async function adminShop(id) { const s = await store.settings.get(SHOP + id); if (!s) throw err(404, 'shop_not_found'); const ch = await require('./payPartners').paymentChoices({ includePreview: true }); return { ...shopView(s), wallet: { ...s.wallet }, ownerPhone: s.ownerPhone || s.claimPhone || null, payPartner: s.payPartner || 'auto', payChoices: ch.choices, payDefault: ch.default }; }
+async function adminUpdateShop(id, b = {}) {
+  const s = await store.settings.get(SHOP + id); if (!s) throw err(404, 'shop_not_found');
+  if (b.name !== undefined) { const n = String(b.name).trim(); if (n.length < 2 || n.length > 60) throw err(422, 'Enter the shop name.'); s.name = n; }
+  if (b.area !== undefined) s.area = String(b.area).trim().slice(0, 80);
+  if (b.kind !== undefined) s.kind = b.kind === 'pharmacy' ? 'pharmacy' : 'store';
+  if (b.licence !== undefined) s.licence = String(b.licence).trim().slice(0, 40);
+  if (b.inventoryOnly !== undefined) s.inventoryOnly = !!b.inventoryOnly;
+  if (b.payPartner !== undefined) { if (!['auto', ...Object.keys(require('./payPartners').LIST).filter((k2) => require('./payPartners').LIST[k2].kind === 'payment')].includes(b.payPartner)) throw err(422, 'Unknown payment option.'); s.payPartner = b.payPartner; }
+  let walletChanged = false;
+  if (b.wallet) { const num = b.wallet.number !== undefined ? dial(b.wallet.number) : s.wallet.number; if (!validPhone(num)) throw err(422, 'Enter a valid wallet number.'); const wn = b.wallet.name !== undefined ? String(b.wallet.name).trim() : s.wallet.name; if (wn.length < 2) throw err(422, 'Enter the name on the wallet.'); const pv2 = b.wallet.provider !== undefined ? String(b.wallet.provider).slice(0, 20) : s.wallet.provider; walletChanged = num !== s.wallet.number || wn !== s.wallet.name || pv2 !== s.wallet.provider; s.wallet = { provider: pv2, number: num, name: wn }; }
+  if (b.status !== undefined) { if (!['active', 'pending', 'suspended'].includes(b.status)) throw err(422, 'Unknown status.'); s.status = b.status; }
+  (s.changes = s.changes || []).push({ at: now(), by: 'master_control', walletChanged }); await saveShop(s);
+  if (walletChanged && s.ownerPhone) await tell(s.ownerPhone, 'Kostoma', `HNN changed the payment wallet for ${s.name} to ${s.wallet.provider} ${mask(s.wallet.number)}. Contact HNN if this is not expected.`);
+  return adminShop(id);
 }
 async function myShops(account) { const all = await allOf(SHOP); for (const s of all) await claimIfOwner(s, account); const G = require('./kostomaGroups'); return Promise.all(all.filter((s) => s.ownerId === String(account._id)).map(async (s) => ({ ...shopView(s), groups: await G.groupsOf(s.groups) }))); }
 async function setShopOptions(account, id, b = {}) {
@@ -501,5 +521,5 @@ async function sweep() {
   return { expired, reversed };
 }
 
-module.exports = { gateway, guestGateway, gatewayUpdate, gatewayPaid, createDemoOffer, voucherById, voucherByNo, appUrl, consentFor: (v) => consentText(v, false), payDirect, guestPayDirect, payDirectByPhone, undoClaim, shopMarkPaid, updateShop, acceptByPhone, guestView, guestCode, guestAccept, guestDecline, guestRelease, setSuperAdmin, _internal: { shopCode, itemRule, PHARMACY_ONLY, err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first }, CATEGORIES, getConfig, setConfig, rotateSecret, checkSecret, hookUrls, catalogue, createShop, myShops, setShopOptions, approveShop, createOffer, myVouchers, getMine, shopVouchers, getShopVoucher, cancelOffer, accept, declineOffer,
+module.exports = { payOptions, adminShop, adminUpdateShop, gateway, guestGateway, gatewayUpdate, gatewayPaid, createDemoOffer, voucherById, voucherByNo, appUrl, consentFor: (v) => consentText(v, false), payDirect, guestPayDirect, payDirectByPhone, undoClaim, shopMarkPaid, updateShop, acceptByPhone, guestView, guestCode, guestAccept, guestDecline, guestRelease, setSuperAdmin, _internal: { shopCode, itemRule, PHARMACY_ONLY, err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first }, CATEGORIES, getConfig, setConfig, rotateSecret, checkSecret, hookUrls, catalogue, createShop, myShops, setShopOptions, approveShop, createOffer, myVouchers, getMine, shopVouchers, getShopVoucher, cancelOffer, accept, declineOffer,
   recordDecision, recordFunded, recordRepayment, packetByNo, release, handover, dispute, rewardsOf, cashoutRequest, cashoutConfirm, listAll, adminGet, adminShops, simulate, sweep, _setPostImplForTests };

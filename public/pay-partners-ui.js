@@ -13,6 +13,7 @@
   p.innerHTML = `<div class="card" style="margin-bottom:14px"><h2>Payment and credit partners on offers</h2>
     <p class="muted" style="font-size:13px;margin-top:0">Paystack and Payaza appear under <b>Mobile money</b> on an offer (the customer pays from their wallet, no loan). SeeSail and ShopAza appear under <b>Credit</b> (they give the credit instead of the standard lender).
     Nobody sees a partner until you choose. <b>Preview links only</b> shows it just to people you send a link below. <b>Everyone</b> shows it on every open offer. <b>Simulated</b> moves no money; <b>Connected</b> uses the partner's keys.</p>
+    <p style="font-size:13px"><b>Click to Pay uses by default:</b> <select id="pp_def" style="width:auto"><option value="paystack">Paystack</option><option value="payaza">Payaza</option></select> <button id="pp_defsave">Save</button> <span class="muted">A shop owner (Settings / edit, How customers pay) or Kostoma shops, Edit, can choose another for one shop.</span></p>
     <div id="pp_list">Loading</div></div>
   <div class="card" style="margin-bottom:14px"><h2>Send a preview link</h2>
     <p class="muted" style="font-size:13px;margin-top:0">Texts a link that opens an offer page with the partners you tick switched on, for that offer only. Leave the offer number blank to make a demo offer (Rice 5kg and 3 bar soaps at the HNN demo shop) that never counts towards anyone's limits.</p>
@@ -46,6 +47,7 @@
   }
   const load = guard(async () => {
     C = await call('GET', '/partners'); const list = Object.values(C.partners);
+    q('pp_def').value = C.defaultPayment || 'paystack';
     q('pp_list').innerHTML = list.map(card).join('');
     q('pv_parts').innerHTML = list.map((x) => `<label style="font-size:13px;margin-right:14px"><input type="checkbox" style="width:auto" id="pv_p_${x.id}" ${x.visibility === 'off' ? 'disabled' : ''}/> ${esc(x.name)}</label>`).join('');
     p.querySelectorAll('[data-save]').forEach((el) => { el.onclick = guard(() => save(el.dataset.save)); });
@@ -60,6 +62,7 @@
     if (body.visibility === 'live' && !confirm(`Show ${x.name} to every customer with an open offer?`)) return;
     await call('PUT', '/partners', { partners: { [id]: body } }); toast(`${x.name} saved`); load();
   }
+  q('pp_defsave').onclick = guard(async () => { await call('PUT', '/partners', { defaultPayment: q('pp_def').value }); toast('Default saved'); load(); });
   const loadLinks = guard(async () => {
     const l = (await call('GET', '/previews')).previews;
     q('pv_list').innerHTML = !l.length ? 'None yet' : `<table style="width:100%;font-size:13px;border-collapse:collapse"><tr style="text-align:left"><th>Sent</th><th>Partners</th><th>To</th><th>Offer</th><th>Opened</th><th>State</th><th>Link</th><th></th></tr>${l.map((r) => `<tr style="border-top:1px solid #e5ece8">

@@ -49,6 +49,8 @@ api.get('/shops/:id/vouchers', authed(async (req, res, a) => res.json({ result: 
 api.get('/shops/:id/inventory', authed(async (req, res, a) => res.json({ result: await inventory.inventoryOf(a, req.params.id) })));
 api.post('/shops/:id/inventory', limiter(60, 60000), authed(async (req, res, a) => res.status(201).json({ result: await inventory.saveItem(a, req.params.id, req.body || {}) })));
 api.delete('/shops/:id/inventory/:itemId', authed(async (req, res, a) => res.json({ result: await inventory.removeItem(a, req.params.id, req.params.itemId) })));
+api.delete('/shops/:id/inventory', authed(async (req, res, a) => res.json({ result: await inventory.clearForShop(a, req.params.id) })));
+api.get('/shops/:id/pay-options', authed(async (req, res, a) => res.json({ result: await kostoma.payOptions(a, req.params.id) })));
 api.post('/shops/:id/inventory/import', limiter(10, 60000), authed(async (req, res, a) => res.json({ result: await inventory.importForShop(a, req.params.id, req.body || {}) })));
 // offers opened from the text message: the token in the link is the credential to look; accepting needs a texted code
 api.get('/o/:token', limiter(60, 60000), wrap(async (req, res) => { const pv = req.query.p ? String(req.query.p) : null; const r = await kostoma.guestView(req.params.token, pv); if (pv && req.query.open) await require('../services/payPartners').touchPreview(await kostoma.voucherById(r.id), pv); res.json({ result: r }); }));
@@ -121,6 +123,11 @@ admin.post('/vouchers/:id/simulate', wrap(async (req, res) => res.json(await kos
 admin.get('/shops', wrap(async (_q, res) => res.json(await kostoma.adminShops())));
 admin.post('/shops/:id/approve', wrap(async (req, res) => res.json({ result: await kostoma.approveShop(req.params.id, req.body || {}) })));
 admin.post('/shops/bulk', wrap(async (req, res) => res.json(await inventory.bulkShops(req.body || {}))));
+admin.get('/shops/:id', wrap(async (req, res) => res.json({ shop: await kostoma.adminShop(req.params.id) })));
+admin.put('/shops/:id', wrap(async (req, res) => res.json({ shop: await kostoma.adminUpdateShop(req.params.id, req.body || {}) })));
+admin.post('/shops/:id/inventory', wrap(async (req, res) => res.json({ item: await inventory.adminSaveItem(req.params.id, req.body || {}) })));
+admin.delete('/shops/:id/inventory', wrap(async (req, res) => res.json(await inventory.adminClearItems(req.params.id))));
+admin.delete('/shops/:id/inventory/:itemId', wrap(async (req, res) => res.json(await inventory.adminRemoveItem(req.params.id, req.params.itemId))));
 admin.get('/shops/:id/inventory', wrap(async (req, res) => res.json(await inventory.adminShopInventory(req.params.id))));
 admin.post('/shops/:id/inventory/import', wrap(async (req, res) => res.json(await inventory.adminImportShop(req.params.id, req.body || {}))));
 admin.get('/price-lists', wrap(async (_q, res) => res.json({ lists: await inventory.priceLists() })));

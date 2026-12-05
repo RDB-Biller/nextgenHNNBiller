@@ -34,6 +34,14 @@ const LIST = {
 const VIS = ['off', 'preview', 'live']; const CONN = ['simulate', 'connected'];
 const NETWORKS = { mtn: 'MTN MoMo', vod: 'Telecel Cash', atl: 'AirtelTigo Money' };
 const KEYS = { payment: ['secretKey', 'publicKey'], credit: ['signingSecret'] };
+const PAY_IDS = Object.keys(LIST).filter((id) => LIST[id].kind === 'payment');
+/** Which payment partner a shop can pick (live ones; Master Control may also pick preview ones). */
+async function paymentChoices({ includePreview = false } = {}) { const c = await raw(); return { default: c.defaultPayment, choices: PAY_IDS.filter((id) => c.partners[id].visibility === 'live' || (includePreview && c.partners[id].visibility === 'preview')).map((id) => ({ id, name: LIST[id].name, visibility: c.partners[id].visibility })) }; }
+/** Ghana numbers: the network from the prefix, so "Click to Pay" needs one tap. Unknown prefixes ask the customer. */
+function guessNetwork(e164) {
+  const m = /^\+233(\d{2})/.exec(String(e164 || '')); if (!m) return null; const p = m[1];
+  if (['24', '25', '53', '54', '55', '59'].includes(p)) return 'mtn'; if (['20', '50'].includes(p)) return 'vod'; if (['26', '27', '56', '57'].includes(p)) return 'atl'; return null;
+}
 
 const err = (status, message) => { const e = new Error(message); e.status = status; return e; };
 const now = () => new Date().toISOString();
@@ -45,7 +53,7 @@ async function raw() {
   const s = (await store.settings.get(KEY)) || {}; const partners = {};
   for (const id of Object.keys(LIST)) partners[id] = { ...blank(id), ...((s.partners || {})[id] || {}) };
   if (!s.hookSecret) { s.hookSecret = crypto.randomBytes(16).toString('hex'); await store.settings.set(KEY, { ...s, partners }); }
-  return { hookSecret: s.hookSecret, partners };
+  return { hookSecret: s.hookSecret, defaultPayment: PAY_IDS.includes(s.defaultPayment) ? s.defaultPayment : 'paystack', partners };
 }
 const keysOf = (p) => { try { return (p.keysEnc && creds.decrypt(p.keysEnc)) || {}; } catch (_e) { return {}; } };
 const hint = (s) => (s ? `••••${String(s).slice(-4)}` : '');
@@ -59,10 +67,11 @@ async function addresses(baseUrl) {
 async function adminConfig(baseUrl) {
   const c = await raw(); const partners = {};
   for (const [id, p] of Object.entries(c.partners)) { const { keysEnc: _k, ...rest } = p; partners[id] = { id, ...LIST[id], ...rest, keyHints: p.keyHints || {}, hasKeys: !!p.keysEnc }; }
-  return { partners, networks: NETWORKS, addresses: await addresses(baseUrl) };
+  return { defaultPayment: c.defaultPayment, partners, networks: NETWORKS, addresses: await addresses(baseUrl) };
 }
 async function setConfig(body = {}) {
   const c = await raw();
+  if (body.defaultPayment !== undefined) { if (!PAY_IDS.includes(body.defaultPayment)) throw err(422, 'The default must be Paystack or Payaza.'); c.defaultPayment = body.defaultPayment; }
   for (const [id, v] of Object.entries(body.partners || {})) {
     const p = c.partners[id]; if (!p) throw err(422, `unknown partner: ${id}`); const kind = LIST[id].kind;
     if (v.visibility !== undefined) { if (!VIS.includes(v.visibility)) throw err(422, 'visibility must be off, preview or live'); p.visibility = v.visibility; }
@@ -133,12 +142,14 @@ async function options(v, pv) {
   if (v.status !== 'offered') return null;
   const { c, r, ids } = await allowedIds(v, pv); if (!ids.length) return null;
   const payment = []; const credit = [];
+  const shop = await store.settings.get('kostoma:shop:' + v.shop.id).catch(() => null); const want = [shop && shop.payPartner, c.defaultPayment].find((x) => x && x !== 'auto' && ids.includes(x)) || ids.find((x) => PAY_IDS.includes(x));
   for (const id of ids) {
     const p = c.partners[id]; const sim = p.connection === 'simulate';
-    if (LIST[id].kind === 'payment') payment.push({ id, name: LIST[id].name, label: p.label || `Pay now with ${LIST[id].name}`, simulated: sim, networks: NETWORKS });
+    if (LIST[id].kind === 'payment') payment.push({ id, name: LIST[id].name, label: p.label || `Pay now with ${LIST[id].name}`, simulated: sim, networks: NETWORKS, default: id === want });
     else { const t = creditTerms(v, p); credit.push({ id, name: LIST[id].name, ...t, simulated: sim, unavailable: p.maxAmount && v.amount > p.maxAmount ? `${LIST[id].name} lends up to ${v.currency} ${p.maxAmount} for now.` : null, consentText: K().consentFor({ ...v, lender: LIST[id].name, ...t }) }); }
   }
-  return { preview: !!r, payment, credit };
+  payment.sort((x, y) => (y.default ? 1 : 0) - (x.default ? 1 : 0));
+  return { preview: !!r, payment, credit, guessedNetwork: guessNetwork(v.customer.phone) };
 }
 
 // ------------------------------------------------------------------ credit through a partner
@@ -186,9 +197,11 @@ function applyGeneric(g, b) {
 /** Starts a payment. Returns the voucher, with v.gateway showing where it stands; a finished payment marks the offer paid. */
 async function startPayment(v, { partner, phone, network, pv } = {}) {
   if (v.status !== 'offered') throw err(409, 'This offer can no longer be paid.');
+  if (!partner) { const o = await options(v, pv); const d = o && o.payment.find((x) => x.default); if (!d) throw err(403, 'Paying here is not switched on yet. Send the money to the shop\'s wallet, then press "I have paid".'); partner = d.id; }
   const p = await partnerFor(v, partner, pv); const I = K()._internal;
-  const ph = I.dial(phone); if (!I.validPhone(ph)) throw err(422, 'Enter the mobile money number to pay from.');
-  if (!NETWORKS[network]) throw err(422, 'Choose the network: MTN, Telecel or AirtelTigo.');
+  const ph = phone ? I.dial(phone) : v.customer.phone; if (!I.validPhone(ph)) throw err(422, 'Enter the mobile money number to pay from.');
+  if (!network) network = guessNetwork(ph);
+  if (!NETWORKS[network]) { const e = err(422, 'Choose your network: MTN, Telecel or AirtelTigo.'); e.needs = 'network'; throw e; }
   const reference = `${v.voucherNo}-${crypto.randomBytes(3).toString('hex')}`;
   const g = { partner, name: LIST[partner].name, reference, phone: I.mask(ph), network, simulated: p.connection === 'simulate', status: 'pending', message: '', startedAt: now() };
   await store.settings.set(REF + reference, { voucherId: v.id, partner });
@@ -266,4 +279,4 @@ async function genericCallback(secret, id, body = {}) {
   return { ok: true };
 }
 
-module.exports = { LIST, NETWORKS, adminConfig, setConfig, addresses, createPreview, listPreviews, revokePreview, previewFor, touchPreview, options, creditChoice, lenderTarget, startPayment, submitOtp, checkPayment, cancelPayment, paystackWebhook, genericCallback, _setRequestImplForTests };
+module.exports = { paymentChoices, guessNetwork, LIST, NETWORKS, adminConfig, setConfig, addresses, createPreview, listPreviews, revokePreview, previewFor, touchPreview, options, creditChoice, lenderTarget, startPayment, submitOtp, checkPayment, cancelPayment, paystackWebhook, genericCallback, _setRequestImplForTests };

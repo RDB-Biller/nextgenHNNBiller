@@ -103,6 +103,26 @@ const last = (to) => [...sms].reverse().find((s) => s.to === to);
   const s5 = await offer('+233241770055', 60); const v5 = await k.voucherById(s5.id);
   ok((await P.options(v5)).credit.find((x) => x.id === 'shopaza').unavailable, 'above the partner\'s largest amount it shows as unavailable');
   e = await rej(P.creditChoice(v5, 'shopaza')); ok(e && e.status === 422, 'and cannot be chosen');
+
+  // "Click to Pay": one tap uses the customer's own number, the network from its prefix, and the shop's chosen partner
+  ok(P.guessNetwork('+233241770002') === 'mtn' && P.guessNetwork('+233201234567') === 'vod' && P.guessNetwork('+233271234567') === 'atl', 'the network is read from Ghana number prefixes');
+  await P.setConfig({ partners: { payaza: { visibility: 'live', connection: 'simulate' } } });
+  let po = await k.payOptions(ama, shop.id); ok(po.current === 'auto' && po.defaultName === 'Paystack' && po.choices.map((x) => x.id).join() === 'paystack,payaza', 'a shop sees the live payment options and the HNN default');
+  const s6 = await offer(yaw.phone, 20); mine = await k.getMine(yaw, s6.id); ok(mine.partners.payment[0].id === 'paystack' && mine.partners.payment[0].default, 'with no choice, Click to Pay uses the HNN default (Paystack)');
+  await k.updateShop(ama, shop.id, { payPartner: 'payaza' }); mine = await k.getMine(yaw, s6.id); ok(mine.partners.payment[0].id === 'payaza' && mine.partners.payment[0].default, 'the shop owner can switch Click to Pay to Payaza');
+  mine = await k.gateway(yaw, s6.id, 'start', {}); ok(mine.gateway && mine.gateway.name === 'Payaza' && mine.gateway.phone.endsWith('0002') && /MTN/.test(mine.gateway.message), 'one tap starts the payment from the customer\'s number on the right network');
+  await k.gateway(yaw, s6.id, 'cancel');
+  e = await rej(k.updateShop(ama, shop.id, { payPartner: 'seesail' })); ok(e && e.status === 422, 'a shop cannot pick a credit partner or a hidden one as its payment option');
+  // Master Control edits shops and re-sets their items
+  let as = await k.adminUpdateShop(shop.id, { name: 'Ama Store Kasoa', area: 'Kasoa', payPartner: 'paystack', inventoryOnly: true, wallet: { number: '0244770011', name: 'Ama M' } });
+  ok(as.name === 'Ama Store Kasoa' && as.payPartner === 'paystack' && as.wallet.number === '+233244770011' && as.inventoryOnly, 'Master Control edits details, wallet, list-only and the payment option');
+  const inv = require('../src/services/kostomaInventory');
+  await inv.adminSaveItem(shop.id, { name: 'Sugar 1kg', price: 15, category: 'food' }); await inv.adminSaveItem(shop.id, { name: 'Milo 400g', price: 45, category: 'food' });
+  let it = (await inv.adminShopInventory(shop.id)).items; ok(it.length === 2, 'Master Control adds items to a shop');
+  await inv.adminRemoveItem(shop.id, it[0].id); ok((await inv.adminShopInventory(shop.id)).items.length === 1, 'and removes them');
+  const ownerView = await inv.importForShop(ama, shop.id, { filename: 'x.csv', data: Buffer.from('item,price,category\nRice 5kg,60,food\nBar soap,8,soap_hygiene\n').toString('base64'), mode: 'replace' });
+  ok(ownerView.total === 2 && !(await inv.inventoryOf(ama, shop.id)).some((x) => x.name === 'Milo 400g'), 'the owner can set the shop up again: a file replaces the whole list');
+  ok((await inv.clearForShop(ama, shop.id)).removed === 2 && (await inv.inventoryOf(ama, shop.id)).length === 0, 'or clear the list and start over');
   console.log(`\n${a} checks`);
   process.exit(process.exitCode || 0);
 })().catch((e) => { console.error(e); process.exit(1); });
