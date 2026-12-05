@@ -98,7 +98,7 @@ async function needFromKostoma(account, b) {
 async function findShop(raw) {
   const key = String(raw || '').trim(); if (!key) throw err(422, 'Say which shop the help is for: its code or its phone number.');
   const shops = await allOf('kostoma:shop:'); const ph = dial(key);
-  const s = shops.find((x) => x.status === 'active' && (x.id === key || x.ownerPhone === ph || x.claimPhone === ph)); if (!s) throw err(404, 'We could not find an active Kostoma shop with that code or phone number.'); return s;
+  const s = shops.find((x) => x.status === 'active' && (x.id === key || (x.code || k._internal.shopCode(x)) === key.toUpperCase() || x.ownerPhone === ph || x.claimPhone === ph)); if (!s) throw err(404, 'We could not find an active Kostoma shop with that code or phone number.'); return s;
 }
 /** The person looks up a shop to see its items and prices before asking. */
 async function shopLookup(account, q) {

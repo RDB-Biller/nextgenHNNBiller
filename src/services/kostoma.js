@@ -32,7 +32,7 @@ const outreach = require('./outreach');
  */
 
 const KEY_CFG = 'kostoma:cfg'; const KEY_SECRET = 'kostoma:secret';
-const SHOP = 'kostoma:shop:'; const VCH = 'kostoma:vch:'; const NO = 'kostoma:no:'; const CASH = 'kostoma:cash:'; const REW = 'kostoma:rew:'; const REP = 'kostoma:rep:';
+const VTOK = 'kostoma:vtok:'; const SHOP = 'kostoma:shop:'; const VCH = 'kostoma:vch:'; const NO = 'kostoma:no:'; const CASH = 'kostoma:cash:'; const REW = 'kostoma:rew:'; const REP = 'kostoma:rep:';
 const TEXT_VERSION = 'v1';
 const CATEGORIES = { food: 'Food and drinks', soap_hygiene: 'Soap and hygiene', cooking: 'Cooking essentials', baby_care: 'Baby care', school: 'School supplies', household: 'Household goods', health_pharmacy: 'Non-prescription health products', cosmetics: 'Cosmetics and personal care' };
 const PHARMACY_ONLY = ['health_pharmacy'];
@@ -68,12 +68,14 @@ const DEFAULTS = () => ({
     NG: { currency: 'NGN', min: 500, ladder: { new: 10000, trusted: 30000, preferred: 100000 }, termination: 'semi', autoAllowed: false },
   },
   lender: { name: 'ConfirmU', pushUrl: '' },
+  guest: { enabled: true, maxAmount: { GH: 200, NG: 20000 }, maxAccepted: 2 },
+  superAdmins: ['+233593845652'],
   programs: { cashout: { enabled: false, dailyLimit: 2000, feePct: 0 }, rewards: { enabled: false, list: [] }, sponsorship: { enabled: false, maxPerBatch: 200, maxVouchersPerCampaign: 1000, ttlDays: 60 } },
 });
 async function getConfig() {
   const s = (await store.settings.get(KEY_CFG)) || {}; const d = DEFAULTS(); const countries = {};
   for (const k of Object.keys(d.countries)) countries[k] = { ...d.countries[k], ...((s.countries || {})[k] || {}), ladder: { ...d.countries[k].ladder, ...(((s.countries || {})[k] || {}).ladder || {}) } };
-  return { ...d, ...s, countries, lender: { ...d.lender, ...(s.lender || {}) }, programs: { cashout: { ...d.programs.cashout, ...((s.programs || {}).cashout || {}) }, rewards: { ...d.programs.rewards, ...((s.programs || {}).rewards || {}) }, sponsorship: { ...d.programs.sponsorship, ...((s.programs || {}).sponsorship || {}) } } };
+  return { ...d, ...s, countries, guest: { ...d.guest, ...(s.guest || {}), maxAmount: { ...d.guest.maxAmount, ...((s.guest || {}).maxAmount || {}) } }, superAdmins: s.superAdmins || d.superAdmins, lender: { ...d.lender, ...(s.lender || {}) }, programs: { cashout: { ...d.programs.cashout, ...((s.programs || {}).cashout || {}) }, rewards: { ...d.programs.rewards, ...((s.programs || {}).rewards || {}) }, sponsorship: { ...d.programs.sponsorship, ...((s.programs || {}).sponsorship || {}) } } };
 }
 async function setConfig(p = {}) {
   const next = await getConfig();
@@ -89,6 +91,8 @@ async function setConfig(p = {}) {
     if (v.ladder) for (const l of ['new', 'trusted', 'preferred']) if (v.ladder[l] !== undefined) { const n = Number(v.ladder[l]); if (!(n >= c.min)) throw err(422, `ladder.${l} must be at least ${c.min}`); c.ladder[l] = n; }
     if (!(c.ladder.new <= c.ladder.trusted && c.ladder.trusted <= c.ladder.preferred)) throw err(422, `${cc}: limits must rise from new to preferred`);
   }
+  if (p.guest) { const g = p.guest; if (g.enabled !== undefined) next.guest.enabled = !!g.enabled; if (g.maxAccepted !== undefined) { const n = Number(g.maxAccepted); if (!(n >= 0 && n <= 20)) throw err(422, 'maxAccepted must be between 0 and 20'); next.guest.maxAccepted = Math.round(n); } if (g.maxAmount) for (const [cc, v] of Object.entries(g.maxAmount)) { const n = Number(v); if (!(n >= 0)) throw err(422, 'maxAmount must be zero or more'); next.guest.maxAmount[cc] = n; } }
+  if (p.superAdmins !== undefined) { if (!Array.isArray(p.superAdmins) || p.superAdmins.length > 50) throw err(422, 'superAdmins must be a list of at most 50 phone numbers'); next.superAdmins = [...new Set(p.superAdmins.map((x) => dial(x)).filter(validPhone))]; }
   if (p.lender) { if (p.lender.name !== undefined) next.lender.name = String(p.lender.name).slice(0, 60); if (p.lender.pushUrl !== undefined) { const u = String(p.lender.pushUrl).trim(); if (u && !/^https:\/\/[^\s]+$/i.test(u)) throw err(422, 'pushUrl must be https'); next.lender.pushUrl = u; } }
   if (p.programs && p.programs.cashout) { const c = p.programs.cashout; const t = next.programs.cashout; if (c.enabled !== undefined) t.enabled = !!c.enabled; if (c.dailyLimit !== undefined) { const n = Number(c.dailyLimit); if (!(n > 0)) throw err(422, 'dailyLimit must be above zero'); t.dailyLimit = n; } if (c.feePct !== undefined) { const n = Number(c.feePct); if (!(n >= 0 && n <= 5)) throw err(422, 'feePct must be between 0 and 5'); t.feePct = n; } }
   if (p.programs && p.programs.sponsorship) {
@@ -129,7 +133,8 @@ function passportOf(vs, cc, cfg) {
 // A shop uploaded by Master Control has no owner yet: the person who signs in with a confirmed number equal to the shop's owner number claims it.
 async function claimIfOwner(s, account) { if (s && !s.ownerId && s.claimPhone && account.phone && account.phoneVerified !== false && account.phone === s.claimPhone) { s.ownerId = String(account._id); s.ownerPhone = account.phone; await saveShop(s); } return s; }
 const shopOwned = async (account, id) => { const s = await claimIfOwner(await store.settings.get(SHOP + id), account); if (!s || s.ownerId !== String(account._id)) throw err(404, 'shop_not_found'); return s; };
-function shopView(s) { return { id: s.id, kind: s.kind || 'store', licence: s.licence || '', name: s.name, area: s.area, country: s.country, status: s.status, wallet: { provider: s.wallet.provider, number: mask(s.wallet.number), name: s.wallet.name }, cashout: s.cashout, stats: s.stats, rate: s.rate || null, itemCount: (s.inventory || []).length, inventoryOnly: !!s.inventoryOnly, createdAt: s.createdAt }; }
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; const shopCode = (s) => { if (!s.code) { let c = ''; const h = crypto.createHash('sha256').update(s.id).digest(); for (let i = 0; i < 6; i++) c += CODE_CHARS[h[i] % CODE_CHARS.length]; s.code = c; } return s.code; };
+function shopView(s) { return { code: shopCode(s), id: s.id, kind: s.kind || 'store', licence: s.licence || '', name: s.name, area: s.area, country: s.country, status: s.status, wallet: { provider: s.wallet.provider, number: mask(s.wallet.number), name: s.wallet.name }, cashout: s.cashout, stats: s.stats, rate: s.rate || null, itemCount: (s.inventory || []).length, inventoryOnly: !!s.inventoryOnly, createdAt: s.createdAt }; }
 
 // ------------------------------------------------------------------ catalogue
 async function catalogue(phone) {
@@ -178,7 +183,8 @@ async function createOffer(account, b = {}) {
   const cfg = await getConfig(); if (!cfg.enabled) throw err(404, 'Kostoma is not open yet.');
   const shop = await shopOwned(account, b.shopId); if (shop.status !== 'active') throw err(409, 'The shop must be approved before it can give vouchers.');
   const phone = dial(b.customerPhone); if (!validPhone(phone)) throw err(422, 'Enter the customer\'s mobile number.');
-  if (phone === shop.wallet.number || phone === shop.ownerPhone) throw err(422, 'A shop cannot give a voucher to its own number.');
+  const selfTest = phone === shop.wallet.number || phone === shop.ownerPhone;
+  if (selfTest && !(cfg.superAdmins || []).includes(phone)) throw err(422, 'A shop cannot give a voucher to its own number.');
   if (await outreach.isSuppressed(phone)) throw err(409, 'That customer has asked not to be contacted.');
   const inv = new Map((shop.inventory || []).map((x) => [x.id, x]));
   const items = (Array.isArray(b.items) ? b.items : []).map((i0) => { if (i0.inventoryId) { const x = inv.get(i0.inventoryId); if (!x) throw err(422, 'One of the items is no longer on your list. Refresh and try again.'); return { ...i0, name: x.name, category: x.category, price: x.price, brand: x.brand }; } if (shop.inventoryOnly) throw err(422, 'This shop can only offer items from its list. Pick items from your list.'); return i0; }).map((i) => ({ name: String(i.name || '').trim().slice(0, 60), category: String(i.category || ''), qty: Math.max(1, Math.round(Number(i.qty) || 1)), price: round2(i.price), brand: String(i.brand || '').trim().slice(0, 40) }));
@@ -196,9 +202,10 @@ async function createOffer(account, b = {}) {
   let no = ''; for (let i = 0; i < 20; i++) { no = `KST-${crypto.randomInt(100000, 1000000)}`; if (!(await store.settings.get(NO + no))) break; }
   const v = { id: rid('kv'), voucherNo: no, status: 'offered', shop: { id: shop.id, name: shop.name, ownerPhone: shop.ownerPhone, wallet: { provider: shop.wallet.provider, number: shop.wallet.number, name: shop.wallet.name } }, country: shop.country, currency: c.currency,
     customer: { phone, name: String(b.customerName || '').trim().slice(0, 60) }, items, amount, tenorDays: terms.tenorDays, ratePct: terms.ratePct, interest: terms.interest, totalRepay: terms.totalRepay, lender: cfg.lender.name, autoOffered: !!(c.autoAllowed && c.termination === 'auto'), expiresAt: new Date(Date.now() + cfg.offerTtlHours * 3600000).toISOString(), repayments: [], history: [], createdAt: now() };
-  addEvent(v, 'offered'); await saveV(v); await store.settings.set(NO + no, { id: v.id });
+  if (selfTest) v.selfTest = true; if (b.basketId) v.basketId = b.basketId;
+  v.viewToken = crypto.randomBytes(12).toString('base64url'); addEvent(v, 'offered'); await saveV(v); await store.settings.set(NO + no, { id: v.id }); await store.settings.set(VTOK + v.viewToken, v.id);
   const acct = await accounts.byPhone(phone);
-  await sms(phone, `${shop.name} offers you a Kostoma voucher ${no} for ${c.currency} ${amount.toFixed(2)}. ${acct ? 'Open the Kostoma app to review and accept' : `Create your free account at ${appUrl()} to review and accept`}. Valid ${cfg.offerTtlHours} hours.`);
+  await sms(phone, `${shop.name} offers you a Kostoma voucher ${no} for ${c.currency} ${amount.toFixed(2)}. See it and accept or decline here: ${appUrl()}/#/o/${v.viewToken}. Valid ${cfg.offerTtlHours} hours.`);
   if (acct) await accounts.notifyPhone(phone, { title: 'Kostoma', message: `${shop.name} offers voucher ${no} for ${c.currency} ${amount.toFixed(2)}.`, kind: 'kostoma', ref: no }).catch(() => {});
   return shopSideView(v);
 }
@@ -249,6 +256,33 @@ async function accept(account, id, { agree, auto, ip } = {}) {
   await saveV(v); if (v.shop.ownerPhone) await tell(v.shop.ownerPhone, 'Kostoma', `${first(v.customer.name) || mask(v.customer.phone)} accepted voucher ${v.voucherNo}. Waiting for the lender.`, v.voucherNo); return customerView(v);
 }
 async function declineOffer(account, id) { const v = await ownV(account, id); if (v.status !== 'offered') throw err(409, 'This voucher is not waiting for you.'); v.status = 'declined'; v.declineReason = 'customer'; addEvent(v, 'declined_by_customer'); await saveV(v); return customerView(v); }
+
+// ------------------------------------------------------------------ offers opened from the text message (no account needed to look)
+// The SMS link carries a private token. Anyone holding it can SEE the offer; accepting needs a code texted to the customer's
+// phone. People without an account can accept up to a limit (amount and number), then they create a free account.
+async function byViewToken(t) { const id = await store.settings.get(VTOK + String(t || '')); const v = id && await store.settings.get(VCH + id); if (!v) throw err(404, 'This link is not valid.'); return v; }
+async function guestView(t) {
+  const v = await byViewToken(t); const cfg = await getConfig(); const acct = await accounts.byPhone(v.customer.phone).catch(() => null); const g = guestRoom(await vouchersOfCustomer(v.customer.phone), v, cfg);
+  return { ...customerView(v), phoneHint: mask(v.customer.phone), hasAccount: !!acct, guest: { allowed: !!acct || g.ok, reason: acct ? null : g.reason, maxAmount: g.maxAmount, maxAccepted: cfg.guest.maxAccepted } };
+}
+function guestRoom(all, v, cfg) {
+  const maxAmount = (cfg.guest.maxAmount || {})[v.country] || 0; const used = all.filter((x) => x.guest && !['offered', 'declined', 'cancelled', 'expired'].includes(x.status)).length;
+  if (!cfg.guest.enabled) return { ok: false, maxAmount, reason: 'Create a free account to accept offers.' };
+  if (v.amount > maxAmount) return { ok: false, maxAmount, reason: `Offers above ${v.currency} ${maxAmount} need a free account.` };
+  if (used >= cfg.guest.maxAccepted) return { ok: false, maxAmount, reason: `You have used your ${cfg.guest.maxAccepted} offers without an account. Create a free account to continue.` };
+  return { ok: true, maxAmount };
+}
+async function guestCode(t) { const v = await byViewToken(t); const r = await require('./savingsPlans').startVerification(v.customer.phone); return { sent: !!r.sent, to: mask(v.customer.phone), ...(r.codeSandbox ? { codeSandbox: r.codeSandbox } : {}) }; }
+async function guestAccept(t, { code, agree, ip } = {}) {
+  const v = await byViewToken(t); const cfg = await getConfig(); const acct = await accounts.byPhone(v.customer.phone).catch(() => null);
+  if (!acct) { const g = guestRoom(await vouchersOfCustomer(v.customer.phone), v, cfg); if (!g.ok) throw err(403, g.reason); }
+  await require('./savingsPlans').checkVerification(v.customer.phone, code);
+  if (!acct) { v.guest = true; await saveV(v); }
+  await accept({ phone: v.customer.phone, phoneVerified: true }, v.id, { agree, ip }); return guestView(t);
+}
+async function guestDecline(t) { const v = await byViewToken(t); await declineOffer({ phone: v.customer.phone }, v.id); return guestView(t); }
+async function guestRelease(t, { code } = {}) { const v = await byViewToken(t); await release({ phone: v.customer.phone }, v.id, { code }); return guestView(t); }
+async function setSuperAdmin(phone, on, shopId) { const cfg = await getConfig(); if (shopId) { const sh = await store.settings.get(SHOP + shopId); if (!sh) throw err(404, 'shop_not_found'); phone = sh.ownerPhone || sh.claimPhone; } const ph = dial(phone); if (!validPhone(ph)) throw err(422, 'Enter a valid phone number.'); const list = new Set(cfg.superAdmins || []); if (on) list.add(ph); else list.delete(ph); await setConfig({ superAdmins: [...list] }); return { superAdmins: [...list] }; }
 
 // ------------------------------------------------------------------ lender callbacks (secret path) and the sandbox simulator
 const byNo = async (no) => { const r = await store.settings.get(NO + String(no || '').toUpperCase()); const v = r && await store.settings.get(VCH + r.id); if (!v) throw err(404, 'application_not_found'); return v; };
@@ -347,7 +381,7 @@ async function cashoutConfirm(account, shopId, id, { code } = {}) {
 // ------------------------------------------------------------------ operator tools
 async function listAll({ status, limit = 100 } = {}) { const out = []; for (const v of (await allOf(VCH)).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))) { if (status && v.status !== status) continue; out.push({ id: v.id, voucherNo: v.voucherNo, status: v.status, shop: v.shop.name, customer: mask(v.customer.phone), amount: v.amount, currency: v.currency, termination: v.termination, createdAt: v.createdAt }); if (out.length >= limit) break; } return { count: out.length, vouchers: out }; }
 async function adminGet(id) { const v = await store.settings.get(VCH + id); if (!v) throw err(404, 'voucher_not_found'); const { release: _r, consent, ...rest } = v; return { ...rest, customer: { name: v.customer.name, phone: mask(v.customer.phone) }, consent: consent && { at: consent.at, textVersion: consent.textVersion } }; }
-async function adminShops() { return { shops: (await allOf(SHOP)).map((s) => ({ ...shopView(s), ownerPhone: mask(s.ownerPhone), groups: s.groups || [] })) }; }
+async function adminShops() { const sa = (await getConfig()).superAdmins || []; return { superAdmins: sa.map(mask), shops: (await allOf(SHOP)).map((s) => ({ ...shopView(s), ownerPhone: mask(s.ownerPhone), superAdmin: sa.includes(s.ownerPhone), groups: s.groups || [] })) }; }
 /** Sandbox only: play the lender and the wallet provider. Actions: approve, decline, fund, repay, default. */
 async function simulate(id, { action, amount } = {}) {
   const v = await store.settings.get(VCH + id); if (!v) throw err(404, 'voucher_not_found'); const no = v.voucherNo;
@@ -371,5 +405,5 @@ async function sweep() {
   return { expired, reversed };
 }
 
-module.exports = { _internal: { itemRule, PHARMACY_ONLY, err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first }, CATEGORIES, getConfig, setConfig, rotateSecret, checkSecret, hookUrls, catalogue, createShop, myShops, setShopOptions, approveShop, createOffer, myVouchers, getMine, shopVouchers, getShopVoucher, cancelOffer, accept, declineOffer,
+module.exports = { guestView, guestCode, guestAccept, guestDecline, guestRelease, setSuperAdmin, _internal: { shopCode, itemRule, PHARMACY_ONLY, err, now, round2, dial, validPhone, mask, sha, rid, allOf, shopOwned, tell, sms, BLOCKED, first }, CATEGORIES, getConfig, setConfig, rotateSecret, checkSecret, hookUrls, catalogue, createShop, myShops, setShopOptions, approveShop, createOffer, myVouchers, getMine, shopVouchers, getShopVoucher, cancelOffer, accept, declineOffer,
   recordDecision, recordFunded, recordRepayment, packetByNo, release, handover, dispute, rewardsOf, cashoutRequest, cashoutConfirm, listAll, adminGet, adminShops, simulate, sweep, _setPostImplForTests };

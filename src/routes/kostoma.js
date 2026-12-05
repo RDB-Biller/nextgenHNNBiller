@@ -5,6 +5,7 @@ const kostoma = require('../services/kostoma');
 const sponsor = require('../services/kostomaSponsor');
 const inventory = require('../services/kostomaInventory');
 const groups = require('../services/kostomaGroups');
+const baskets = require('../services/kostomaBaskets');
 const accounts = require('../services/patientAccounts');
 const { limiter } = require('../middleware/rateLimit');
 
@@ -44,6 +45,20 @@ api.get('/shops/:id/inventory', authed(async (req, res, a) => res.json({ result:
 api.post('/shops/:id/inventory', limiter(60, 60000), authed(async (req, res, a) => res.status(201).json({ result: await inventory.saveItem(a, req.params.id, req.body || {}) })));
 api.delete('/shops/:id/inventory/:itemId', authed(async (req, res, a) => res.json({ result: await inventory.removeItem(a, req.params.id, req.params.itemId) })));
 api.post('/shops/:id/inventory/import', limiter(10, 60000), authed(async (req, res, a) => res.json({ result: await inventory.importForShop(a, req.params.id, req.body || {}) })));
+// offers opened from the text message: the token in the link is the credential to look; accepting needs a texted code
+api.get('/o/:token', limiter(60, 60000), wrap(async (req, res) => res.json({ result: await kostoma.guestView(req.params.token) })));
+api.post('/o/:token/code', limiter(5, 60000), wrap(async (req, res) => res.json({ result: await kostoma.guestCode(req.params.token) })));
+api.post('/o/:token/accept', limiter(10, 60000), wrap(async (req, res) => res.json({ result: await kostoma.guestAccept(req.params.token, { ...(req.body || {}), ip: req.ip }) })));
+api.post('/o/:token/decline', limiter(10, 60000), wrap(async (req, res) => res.json({ result: await kostoma.guestDecline(req.params.token) })));
+api.post('/o/:token/release', limiter(10, 60000), wrap(async (req, res) => res.json({ result: await kostoma.guestRelease(req.params.token, req.body || {}) })));
+// customer baskets sent to a shop
+api.get('/shop-lookup', limiter(30, 60000), wrap(async (req, res) => res.json({ result: await baskets.lookup(req.query.q) })));
+api.get('/baskets', authed(async (_q, res, a) => res.json({ result: await baskets.mine(a) })));
+api.post('/baskets', limiter(10, 60000), authed(async (req, res, a) => res.status(201).json({ result: await baskets.create(a, req.body || {}) })));
+api.post('/baskets/:id/cancel', authed(async (req, res, a) => res.json({ result: await baskets.cancel(a, req.params.id) })));
+api.get('/shops/:id/baskets', authed(async (req, res, a) => res.json({ result: await baskets.forShop(a, req.params.id) })));
+api.post('/shops/:id/baskets/:bid/approve', limiter(30, 60000), authed(async (req, res, a) => res.json({ result: await baskets.approve(a, req.params.id, req.params.bid, req.body || {}) })));
+api.post('/shops/:id/baskets/:bid/decline', authed(async (req, res, a) => res.json({ result: await baskets.decline(a, req.params.id, req.params.bid, req.body || {}) })));
 api.get('/groups', wrap(async (_q, res) => res.json({ result: await groups.openForShops() })));
 api.post('/shops/:id/groups', limiter(20, 60000), authed(async (req, res, a) => res.json({ result: await groups.join(a, req.params.id, req.body || {}) })));
 api.delete('/shops/:id/groups/:gid', authed(async (req, res, a) => res.json({ result: await groups.leave(a, req.params.id, req.params.gid) })));
@@ -99,6 +114,7 @@ admin.delete('/price-lists/:id', wrap(async (req, res) => res.json(await invento
 admin.post('/price-lists/:id/apply', wrap(async (req, res) => res.json(await inventory.applyPriceList(req.params.id, req.body || {}))));
 admin.get('/overview', wrap(async (_q, res) => res.json(await require('../services/kostomaOverview').overview())));
 admin.post('/demo-seed', wrap(async (req, res) => { if (!(req.principal && req.principal.sandboxed)) return res.status(403).json({ error: 'Sample shops are only for demo and evaluation logins.' }); res.json(await require('../services/kostomaOverview').seedDemo()); }));
+admin.post('/super-admins', wrap(async (req, res) => res.json(await kostoma.setSuperAdmin((req.body || {}).phone, (req.body || {}).on !== false, (req.body || {}).shopId))));
 admin.get('/groups', wrap(async (_q, res) => res.json({ groups: await groups.list() })));
 admin.post('/groups', wrap(async (req, res) => res.json({ group: await groups.save(req.body || {}) })));
 admin.delete('/groups/:id', wrap(async (req, res) => res.json(await groups.remove(req.params.id))));

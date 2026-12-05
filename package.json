@@ -16,6 +16,7 @@
     "smoke:help": "node scripts/smoke-help.js",
     "smoke:inventory": "node scripts/smoke-inventory.js",
     "smoke:groups": "node scripts/smoke-groups.js",
+    "smoke:baskets": "node scripts/smoke-baskets.js",
     "smoke:credit-terms": "node scripts/smoke-credit-terms.js",
     "smoke:secure-funds": "node scripts/smoke-secure-funds.js",
     "smoke:ai-adjudication": "node scripts/smoke-ai-adjudication.js",
