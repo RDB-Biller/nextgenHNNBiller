@@ -236,7 +236,7 @@ async function publicView(app, { markOpened = false } = {}) {
     applicationNo: app.appNo, status: expired ? 'expired' : app.status, facility: app.facility, currency: app.currency,
     patientFirstName: firstName(app.patient?.name), phoneHint: maskPhone(app.patient?.phone),
     amount: app.amount, loanCap: app.cap, overCap: app.overCap, loanableAmount: app.loanable,
-    overCapPolicy: p.overCapPolicy, expiresAt: app.expiresAt, live: product.status === 'live',
+    overCapPolicy: p.overCapPolicy, expiresAt: app.expiresAt, live: product.status === 'live', terms: app.terms || null,
     design: designOf(p, product),
     ussd: p.ussdEnabled ? { code: p.ussdCode, instructions: `Dial ${p.ussdCode} and enter application number ${app.appNo}.` } : null,
     funderChannels: p.funderChannels,
@@ -330,7 +330,7 @@ async function createOffer({ product, ctx, input = {} }) {
   const app = {
     id: rid('ic', 8), appNo: appNoPreview, token: shortToken(),
     productId: product.id, payerId: product.payerId, tenantId: bill.tenantId, billId: bill.id,
-    status: 'offered', amount, loanable: l.loanable, overCap: l.overCap, cap: l.cap, currency: bill.currency,
+    status: 'offered', amount, loanable: l.loanable, overCap: l.overCap, cap: l.cap, currency: bill.currency, terms: await require('./creditTerms').consumerTerms('insurecredit', l.loanable),
     facility: bill.provider, patient: { name: bill.patient?.name || null, phone },
     reportId: report.id, consents: [], shares: [], events: [],
     createdAt: now(), createdBy: ctx.surface || 'master',
@@ -365,7 +365,7 @@ async function resend(app, { product, ctx, input }) {
 async function summary(app, { withLink = false, resent = false } = {}) {
   const out = {
     applicationNo: app.appNo, status: app.status, amount: app.amount, loanableAmount: app.loanable, overCap: app.overCap,
-    currency: app.currency, facility: app.facility, to: maskPhone(app.patient?.phone), expiresAt: app.expiresAt,
+    currency: app.currency, facility: app.facility, to: maskPhone(app.patient?.phone), expiresAt: app.expiresAt, terms: app.terms || null,
     sentVia: app.lastSms?.sentVia || [], sendResults: app.lastSms?.results || null, billId: app.billId, reportId: app.reportId,
     createdAt: app.createdAt,
   };
@@ -411,7 +411,7 @@ async function mine(account) {
   const rows = (await store.credits.all(5000)).filter((a) => messaging.normalizePhone(a.patient?.phone) === want);
   rows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   return { needsPhone: false, offers: rows.slice(0, 50).map((a) => ({
-    applicationNo: a.appNo, status: a.status, facility: a.facility, amount: a.amount, loanableAmount: a.loanable, currency: a.currency,
+    applicationNo: a.appNo, status: a.status, facility: a.facility, amount: a.amount, loanableAmount: a.loanable, currency: a.currency, terms: a.terms || null,
     expiresAt: a.expiresAt, createdAt: a.createdAt, expired: new Date(a.expiresAt) < new Date() && !TERMINAL.includes(a.status), link: offerLink(a.token),
   })) };
 }
@@ -453,7 +453,7 @@ async function pushToScorer(p, app, report) {
   if (!p.scorerWebhookUrl) return { pushed: false };
   const secret = (await getSettings()).hookSecret;
   const payload = JSON.stringify({
-    event: 'application.submitted', applicationNo: app.appNo, amount: app.loanable, currency: app.currency, facility: app.facility,
+    event: 'application.submitted', applicationNo: app.appNo, amount: app.loanable, currency: app.currency, facility: app.facility, terms: app.terms ? { ratePct: app.terms.ratePct, tenorDays: app.terms.tenorDays, interest: app.terms.interest, totalRepay: app.terms.totalRepay } : null,
     reportUrl: report?.shareToken ? `${base()}/report/?token=${report.shareToken}` : null,
     verifyUrl: `${base()}/insurecredit-hooks/{secret}/applications/${app.appNo}`,
     decisionUrl: `${base()}/insurecredit-hooks/{secret}/decision`,

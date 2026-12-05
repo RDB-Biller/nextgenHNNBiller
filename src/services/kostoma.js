@@ -129,11 +129,11 @@ function passportOf(vs, cc, cfg) {
 // A shop uploaded by Master Control has no owner yet: the person who signs in with a confirmed number equal to the shop's owner number claims it.
 async function claimIfOwner(s, account) { if (s && !s.ownerId && s.claimPhone && account.phone && account.phoneVerified !== false && account.phone === s.claimPhone) { s.ownerId = String(account._id); s.ownerPhone = account.phone; await saveShop(s); } return s; }
 const shopOwned = async (account, id) => { const s = await claimIfOwner(await store.settings.get(SHOP + id), account); if (!s || s.ownerId !== String(account._id)) throw err(404, 'shop_not_found'); return s; };
-function shopView(s) { return { id: s.id, kind: s.kind || 'store', licence: s.licence || '', name: s.name, area: s.area, country: s.country, status: s.status, wallet: { provider: s.wallet.provider, number: mask(s.wallet.number), name: s.wallet.name }, cashout: s.cashout, stats: s.stats, itemCount: (s.inventory || []).length, inventoryOnly: !!s.inventoryOnly, createdAt: s.createdAt }; }
+function shopView(s) { return { id: s.id, kind: s.kind || 'store', licence: s.licence || '', name: s.name, area: s.area, country: s.country, status: s.status, wallet: { provider: s.wallet.provider, number: mask(s.wallet.number), name: s.wallet.name }, cashout: s.cashout, stats: s.stats, rate: s.rate || null, itemCount: (s.inventory || []).length, inventoryOnly: !!s.inventoryOnly, createdAt: s.createdAt }; }
 
 // ------------------------------------------------------------------ catalogue
 async function catalogue(phone) {
-  const cfg = await getConfig(); const out = { enabled: cfg.enabled, categories: CATEGORIES, tenorDays: cfg.tenorDays, countries: {} };
+  const cfg = await getConfig(); const ct = (await require('./creditTerms').getTerms()).consumer.kostoma; const out = { enabled: cfg.enabled, categories: CATEGORIES, tenorDays: ct.tenorDays, interest: { standardPct: ct.standardPct, minPct: ct.minPct, maxPct: ct.maxPct, tenorDays: ct.tenorDays }, countries: {} };
   const vs = phone ? await vouchersOfCustomer(phone) : [];
   for (const [cc, c] of Object.entries(cfg.countries)) out.countries[cc] = { currency: c.currency, min: c.min, ladder: c.ladder, termination: c.termination, passport: phone ? passportOf(vs, cc, cfg) : null };
   out.programs = { cashout: cfg.programs.cashout.enabled, rewards: cfg.programs.rewards.enabled, sponsorship: cfg.programs.sponsorship.enabled };
@@ -172,7 +172,7 @@ async function approveShop(id, { approve = true, reason } = {}) {
 
 // ------------------------------------------------------------------ vouchers
 function consentText(v, auto) {
-  return `I agree to a mobile-money loan of ${v.currency} ${v.amount.toFixed(2)} from ${v.lender}. It is paid into my wallet and locked for this purchase only: it can only be paid to ${v.shop.name} for the goods listed. ${auto ? 'The shop confirming hand-over ends the transaction and pays the shop.' : 'I give the final approval before the shop is paid.'} I will repay within ${v.tenorDays} days. Kostoma shares this request and my phone number with the lender to assess it.`;
+  return `I agree to a mobile-money loan of ${v.currency} ${v.amount.toFixed(2)} from ${v.lender}. It is paid into my wallet and locked for this purchase only: it can only be paid to ${v.shop.name} for the goods listed. ${auto ? 'The shop confirming hand-over ends the transaction and pays the shop.' : 'I give the final approval before the shop is paid.'} I will repay ${v.currency} ${(v.totalRepay || v.amount).toFixed(2)}${v.ratePct ? ` (the loan plus ${v.ratePct}% interest, ${v.currency} ${(v.interest || 0).toFixed(2)})` : ''} within ${v.tenorDays} days. Kostoma shares this request and my phone number with the lender to assess it.`;
 }
 async function createOffer(account, b = {}) {
   const cfg = await getConfig(); if (!cfg.enabled) throw err(404, 'Kostoma is not open yet.');
@@ -192,23 +192,24 @@ async function createOffer(account, b = {}) {
   const existing = await vouchersOfCustomer(phone); const pass = passportOf(existing, shop.country, cfg);
   if (amount > pass.ceiling) throw err(422, `This customer's limit is ${c.currency} ${pass.ceiling} for now (${pass.level} level). Reduce the basket.`);
   if (existing.filter((v) => !TERMINAL.includes(v.status)).length >= cfg.maxOpenPerCustomer) throw err(409, 'This customer already has the most open vouchers allowed. They can take more once those are repaid.');
+  const terms = await require('./creditTerms').consumerTerms('kostoma', amount, shop);
   let no = ''; for (let i = 0; i < 20; i++) { no = `KST-${crypto.randomInt(100000, 1000000)}`; if (!(await store.settings.get(NO + no))) break; }
   const v = { id: rid('kv'), voucherNo: no, status: 'offered', shop: { id: shop.id, name: shop.name, ownerPhone: shop.ownerPhone, wallet: { provider: shop.wallet.provider, number: shop.wallet.number, name: shop.wallet.name } }, country: shop.country, currency: c.currency,
-    customer: { phone, name: String(b.customerName || '').trim().slice(0, 60) }, items, amount, tenorDays: cfg.tenorDays, lender: cfg.lender.name, autoOffered: !!(c.autoAllowed && c.termination === 'auto'), expiresAt: new Date(Date.now() + cfg.offerTtlHours * 3600000).toISOString(), repayments: [], history: [], createdAt: now() };
+    customer: { phone, name: String(b.customerName || '').trim().slice(0, 60) }, items, amount, tenorDays: terms.tenorDays, ratePct: terms.ratePct, interest: terms.interest, totalRepay: terms.totalRepay, lender: cfg.lender.name, autoOffered: !!(c.autoAllowed && c.termination === 'auto'), expiresAt: new Date(Date.now() + cfg.offerTtlHours * 3600000).toISOString(), repayments: [], history: [], createdAt: now() };
   addEvent(v, 'offered'); await saveV(v); await store.settings.set(NO + no, { id: v.id });
   const acct = await accounts.byPhone(phone);
   await sms(phone, `${shop.name} offers you a Kostoma voucher ${no} for ${c.currency} ${amount.toFixed(2)}. ${acct ? 'Open the Kostoma app to review and accept' : `Create your free account at ${appUrl()} to review and accept`}. Valid ${cfg.offerTtlHours} hours.`);
   if (acct) await accounts.notifyPhone(phone, { title: 'Kostoma', message: `${shop.name} offers voucher ${no} for ${c.currency} ${amount.toFixed(2)}.`, kind: 'kostoma', ref: no }).catch(() => {});
   return shopSideView(v);
 }
-function shopSideView(v) { return { id: v.id, voucherNo: v.voucherNo, status: v.status, shop: v.shop.name, customer: { name: v.customer.name, phone: mask(v.customer.phone) }, items: v.items, amount: v.amount, currency: v.currency, termination: v.termination || null, expiresAt: v.expiresAt, history: v.history, nextStep: shopNext(v), createdAt: v.createdAt }; }
+function shopSideView(v) { return { ratePct: v.ratePct || null, interest: v.interest || null, totalRepay: v.totalRepay || null, tenorDays: v.tenorDays, id: v.id, voucherNo: v.voucherNo, status: v.status, shop: v.shop.name, customer: { name: v.customer.name, phone: mask(v.customer.phone) }, items: v.items, amount: v.amount, currency: v.currency, termination: v.termination || null, expiresAt: v.expiresAt, history: v.history, nextStep: shopNext(v), createdAt: v.createdAt }; }
 function shopNext(v) {
   return { offered: 'Waiting for the customer to accept.', accepted: 'Waiting for the lender.', submitted: 'Waiting for the lender.', approved: 'The lender approved. Waiting for the funds to reach the customer\'s wallet.',
     funded: v.termination === 'auto' ? 'Funds are locked in the customer\'s wallet. Hand over the goods, then press "Goods handed over".' : 'Funds are locked in the customer\'s wallet. Hand over the goods; the customer then approves your payment.',
     released: 'You have been paid to your merchant wallet.', closed: 'Repaid. Thank you.', declined: 'The lender declined.', cancelled: 'Cancelled.', expired: 'Expired.', reversed: 'The customer did not approve in time. The loan was returned.', defaulted: 'Not repaid.', disputed: 'The customer raised a problem. It is under review.' }[v.status] || '';
 }
 function customerView(v) {
-  return { id: v.id, voucherNo: v.voucherNo, status: v.status, shop: v.shop.name, shopWallet: { provider: v.shop.wallet.provider, number: mask(v.shop.wallet.number), name: v.shop.wallet.name }, items: v.items, amount: v.amount, currency: v.currency, tenorDays: v.tenorDays, termination: v.termination || null,
+  return { ratePct: v.ratePct || null, interest: v.interest || null, totalRepay: v.totalRepay || null, id: v.id, voucherNo: v.voucherNo, status: v.status, shop: v.shop.name, shopWallet: { provider: v.shop.wallet.provider, number: mask(v.shop.wallet.number), name: v.shop.wallet.name }, items: v.items, amount: v.amount, currency: v.currency, tenorDays: v.tenorDays, termination: v.termination || null,
     consentText: v.status === 'offered' ? consentText(v, false) : (v.consent && v.consent.text) || null, autoText: v.status === 'offered' && v.autoOffered ? consentText(v, true) : null, expiresAt: v.expiresAt, locked: v.status === 'funded' ? { destination: v.shop.name, purpose: [...new Set(v.items.map((i) => CATEGORIES[i.category]))] } : null,
     repayments: v.repayments, history: v.history, createdAt: v.createdAt, nextStep: customerNext(v) };
 }
@@ -230,7 +231,7 @@ let _post = (url, body, headers) => new Promise((resolve, reject) => {
   rq.on('timeout', () => rq.destroy(new Error('timeout'))); rq.on('error', reject); rq.end(data);
 });
 function _setPostImplForTests(fn) { _post = fn || _post; }
-function packet(v) { return { applicationNo: v.voucherNo, amount: v.amount, currency: v.currency, tenorDays: v.tenorDays, customer: { phone: v.customer.phone, name: v.customer.name }, merchant: { name: v.shop.name, wallet: v.shop.wallet.number, walletName: v.shop.wallet.name }, purpose: [...new Set(v.items.map((i) => CATEGORIES[i.category]))], items: v.items, destination: 'locked to merchant wallet', termination: v.termination, consent: v.consent && { at: v.consent.at, textVersion: v.consent.textVersion }, passport: v.passport }; }
+function packet(v) { return { applicationNo: v.voucherNo, amount: v.amount, currency: v.currency, tenorDays: v.tenorDays, ratePct: v.ratePct || null, interest: v.interest || null, totalRepay: v.totalRepay || null, customer: { phone: v.customer.phone, name: v.customer.name }, merchant: { name: v.shop.name, wallet: v.shop.wallet.number, walletName: v.shop.wallet.name }, purpose: [...new Set(v.items.map((i) => CATEGORIES[i.category]))], items: v.items, destination: 'locked to merchant wallet', termination: v.termination, consent: v.consent && { at: v.consent.at, textVersion: v.consent.textVersion }, passport: v.passport }; }
 async function accept(account, id, { agree, auto, ip } = {}) {
   const v = await ownV(account, id); const cfg = await getConfig();
   if (v.status !== 'offered') throw err(409, 'This voucher is not waiting for you.'); if (Date.now() > Date.parse(v.expiresAt)) { v.status = 'expired'; addEvent(v, 'expired'); await saveV(v); throw err(410, 'This offer expired.'); }
@@ -288,7 +289,7 @@ async function terminate(v, how) {
   v.reward = await rewardsFor(v); await saveV(v);
   const cfg = await getConfig(); if (cfg.lender.pushUrl) { try { const body = { event: 'terminated', applicationNo: v.voucherNo, amount: v.funding.amount, to: v.shop.wallet.number, how }; await _post(cfg.lender.pushUrl, body, { 'x-kostoma-signature': `sha256=${crypto.createHmac('sha256', await secret()).update(JSON.stringify(body)).digest('hex')}` }); } catch (_e) { addEvent(v, 'terminate_notice_failed'); await saveV(v); } }
   if (v.shop.ownerPhone) await tell(v.shop.ownerPhone, 'Kostoma', `${v.currency} ${v.funding.amount.toFixed(2)} for voucher ${v.voucherNo} has been paid to your merchant wallet.${v.reward ? ` Reward earned: ${v.currency} ${v.reward.toFixed(2)}.` : ''}`, v.voucherNo);
-  await tell(v.customer.phone, 'Kostoma', `${v.shop.name} has been paid for voucher ${v.voucherNo}. Repay within ${v.tenorDays} days.`, v.voucherNo);
+  await tell(v.customer.phone, 'Kostoma', `${v.shop.name} has been paid for voucher ${v.voucherNo}. Repay ${v.currency} ${(v.totalRepay || v.amount).toFixed(2)} within ${v.tenorDays} days.`, v.voucherNo);
 }
 /** Semi-automated termination: the customer's final approval, with the release code sent to them. */
 async function release(account, id, { code } = {}) {

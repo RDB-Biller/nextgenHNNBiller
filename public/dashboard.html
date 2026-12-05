@@ -15,6 +15,10 @@
     <p class="muted" style="margin-top:0;font-size:13px">Every bill sends the patient a link to confirm the charges. These haven't been confirmed yet — oldest first. A dispute needs your follow-up; the link is safe to re-share with the patient over WhatsApp/SMS yourself.</p>
     <div id="pendingVerif"></div>
   </div>
+  <div class="card" style="margin-bottom:16px" id="wcCard" hidden><h2>Working-capital advance</h2>
+    <p class="muted" id="wcTerms" style="margin-top:0;font-size:13px"></p><div id="wcOpen"></div>
+    <div id="wcForm"><div class="row"><div class="field"><label>Amount</label><input id="wcAmt" inputmode="decimal" oninput="wcQuote()"/></div><div class="field"><label>What it is for</label><input id="wcWhat" placeholder="Payroll while claims are paid"/></div></div>
+    <p class="muted" id="wcQ" style="font-size:13px"></p><button class="primary" onclick="wcAsk()">Ask for an advance</button></div></div>
   <div class="card" style="margin-bottom:16px" id="solCard" hidden><h2>Tools from your payers &amp; HNN</h2>
     <p class="muted" style="margin-top:0;font-size:13px">Configurable tools (price comparison, claim expiry countdowns, reconciliation…) published to your facility.</p>
     <div id="solList"></div>
@@ -71,4 +75,15 @@ refresh();loadSolutions();
 </script>
 <script src="/app/i18n.js" data-audience="staff" data-auto="true"></script>
 <script src="/o/widget.js" defer></script>
+<script>
+// Working-capital advances: a short advance at a flat fee, from HNN's financing partner or a third-party financier, set in Master Control.
+let WC=null;const wcH=()=>({'x-api-key':document.getElementById('apikey').value.trim(),'Content-Type':'application/json'});
+async function wcLoad(){try{const r=await fetch('/api/v1/working-capital',{headers:wcH()});if(!r.ok)return;WC=await r.json();const c=document.getElementById('wcCard');if(!WC.terms.enabled){c.hidden=true;return;}c.hidden=false;
+ document.getElementById('wcTerms').textContent=`Repay in ${WC.terms.tenorDays} days at a ${WC.terms.feePct}% fee, financed by ${WC.terms.financier}. Up to ${WC.terms.maxAmount}.`;
+ const o=WC.advances.find(a=>['requested','approved','funded','overdue'].includes(a.status));document.getElementById('wcForm').hidden=!!o;
+ document.getElementById('wcOpen').innerHTML=WC.advances.slice(0,5).map(a=>`<div class="muted" style="margin:4px 0">${a.no}: ${a.currency} ${a.amount.toFixed(2)}, repay ${a.totalRepay.toFixed(2)}${a.dueAt?' by '+a.dueAt.slice(0,10):''} · <b>${a.status}</b></div>`).join('');}catch(e){}}
+function wcQuote(){const n=parseFloat(document.getElementById('wcAmt').value);document.getElementById('wcQ').textContent=WC&&n>0?`You repay ${(n*(1+WC.terms.feePct/100)).toFixed(2)} in ${WC.terms.tenorDays} days.`:'';}
+async function wcAsk(){const r=await fetch('/api/v1/working-capital',{method:'POST',headers:wcH(),body:JSON.stringify({amount:parseFloat(document.getElementById('wcAmt').value),purpose:document.getElementById('wcWhat').value})});const o=await r.json().catch(()=>({}));document.getElementById('wcQ').textContent=r.ok?'Request sent to the financier.':(o.error||'Could not send');wcLoad();}
+wcLoad();document.getElementById('apikey').addEventListener('change',wcLoad);
+</script>
 </body></html>
