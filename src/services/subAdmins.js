@@ -34,10 +34,11 @@ const AREAS = {
   operating_mode: { label: 'Switch sandbox and live', paths: ['operating-mode'] },
   partners: { label: 'ER HEAT partners, loans and sign-up rules', paths: ['partners', 'erheat', 'patient-auth'] },
   accounts: { label: 'Account directory (deactivate, approve sign-ups)', paths: ['accounts'] },
+  retail: { label: 'Retail: Kostoma shops, sales programs and credit terms', paths: ['kostoma', 'credit-terms'] },
 };
 const ALWAYS = ['overview', 'me'];
 // What a demo or evaluator login may look at. Product Lab, finance, switching sandbox/live, partner and account management are never part of the tour.
-const DEMO_AREAS = ['clients', 'payers', 'messaging', 'claims', 'pricebooks'];
+const DEMO_AREAS = ['clients', 'payers', 'messaging', 'claims', 'pricebooks', 'retail'];
 const DEMO = { handle: 'demo@hnn-demo.example', password: 'HNN-demo-2026', name: 'HNN Demo' };
 const PRESETS = {
   partner_manager: { label: 'Partner manager', areas: ['partners', 'accounts'] },
