@@ -389,6 +389,11 @@ const runH = (id, tenant, input) => solutions.run(id, 'hospital', { tenant, inpu
   ok((await credit.ensureDefaultProduct()).config.params.ussdCode === '*789*963#', 'an uncustomised default with the old USSD code is migrated to the new one');
   await products.update(dprod.id, { config: { ...dprod.config, params: { ...dprod.config.params, ussdCode: '*500#' } } }, 'test');
   ok((await credit.ensureDefaultProduct()).config.params.ussdCode === '*500#', 'a customised USSD code is never overwritten');
+  // ----- 20. "My offers" for a signed-in account (matched on the confirmed phone) -----
+  const m1 = await credit.mine({ phone: '+233244000321', phoneVerified: true });
+  ok(m1.offers.some((o) => o.applicationNo === s18_od.applicationNo && o.link.endsWith(`/c/${s19app.token}`)), 'My offers lists the offer sent to the account\'s confirmed phone, with its link');
+  ok((await credit.mine({ phone: '+233244000321', phoneVerified: false })).needsPhone === true, 'an unconfirmed phone sees no offers and is asked to confirm it');
+  ok((await credit.mine({ phone: '+233244999999', phoneVerified: true })).offers.length === 0, 'another number sees none of these offers');
   await operatingMode.set({ messaging: { sandbox: true } });
 
   console.log(`\nINSURECREDIT + MESSAGING CHECK: ${a} assertions${process.exitCode ? ' — FAILURES ABOVE' : ' passed'}`);

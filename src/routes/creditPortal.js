@@ -2,6 +2,7 @@
 
 const express = require('express');
 const credit = require('../services/insurecredit');
+const accounts = require('../services/patientAccounts');
 
 /**
  * Applicant- and funder-facing InsureCredit surface (mounted at /credit/api).
@@ -35,6 +36,11 @@ router.get('/share/:shareToken', async (req, res, next) => {
 // Fallback for a link that got broken in transit: application number + the phone it was sent to.
 router.post('/lookup', strict, async (req, res, next) => {
   try { res.json(await credit.lookup({ applicationNo: req.body?.applicationNo, phone: req.body?.phone })); } catch (e) { next(e); }
+});
+
+// Signed-in account: its offers, matched on the confirmed phone number.
+router.get('/mine', async (req, res, next) => {
+  try { res.json(await credit.mine(await accounts.authenticate(req.get('authorization')))); } catch (e) { next(e); }
 });
 
 router.get('/:token', async (req, res, next) => {

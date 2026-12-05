@@ -404,6 +404,18 @@ async function lookup({ applicationNo, phone } = {}) {
   return { token: app.token };
 }
 
+/** Offers addressed to a signed-in account's confirmed phone (so "My offers" works without the text link). */
+async function mine(account) {
+  const want = account?.phone && account.phoneVerified ? messaging.normalizePhone(account.phone) : '';
+  if (!want) return { needsPhone: true, offers: [] };
+  const rows = (await store.credits.all(5000)).filter((a) => messaging.normalizePhone(a.patient?.phone) === want);
+  rows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  return { needsPhone: false, offers: rows.slice(0, 50).map((a) => ({
+    applicationNo: a.appNo, status: a.status, facility: a.facility, amount: a.amount, loanableAmount: a.loanable, currency: a.currency,
+    expiresAt: a.expiresAt, createdAt: a.createdAt, expired: new Date(a.expiresAt) < new Date() && !TERMINAL.includes(a.status), link: offerLink(a.token),
+  })) };
+}
+
 async function view(token) { return publicView(await byTokenOrThrow(token), { markOpened: true }); }
 
 async function consent(token, { scoring, ip, via = 'web' } = {}) {
@@ -816,6 +828,6 @@ module.exports = {
   HARD_CAP, PARAMS, check, DESIGNS, SMS_STYLES, CONSENT_TEXT,
   getSettings, rotateSecret, checkSecret, hookUrls, parseAppNo, loanable, renderSms,
   createOffer, view, consent, apply, share, revokeShare, shareView, recordDecision, verifyByAppNo, ussd,
-  lookup, ensureDefaultProduct, defaultProduct, offerAsSettlement, settlementStatus, DEFAULT_NAME,
+  lookup, mine, ensureDefaultProduct, defaultProduct, offerAsSettlement, settlementStatus, DEFAULT_NAME,
   list, run, patientStatus, runAutoSend, publicView, verificationPacket, _setPostImplForTests,
 };
