@@ -20,7 +20,7 @@ const savings = require('./savingsPlans');
  *    hospital", and the cash limit can be raised.
  * HNN never holds the money. The bank, switch or hospital pays out the cash and settles with the plan's account.
  */
-const CFG = 'secure:cfg'; const WD = 'secure:wd:'; const CODE = 'secure:code:';
+const CFG = 'secure:cfg'; const WD = 'secure:wd:'; const CODE = 'secure:code:'; const EDGE = 'secure:edge:'; const ETX = 'secure:etx:';
 const err = (status, message) => Object.assign(new Error(message), { status });
 const now = () => new Date().toISOString();
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
@@ -41,12 +41,13 @@ const DEFAULTS = () => ({
   withdrawal: { codeTtlHours: 4, maxPerWithdrawal: 2000, offlineMaxPerWithdrawal: 3000, dailyMax: 3000 },
   deposits: { enabled: false, cashier: true, atm: true },
   terminals: [],
+  emergency: { active: false, since: null, perSaverCap: 1000, reason: '' },
 });
 async function getConfig() {
   const s = (await store.settings.get(CFG)) || {}; const d = DEFAULTS(); const ch = {};
   for (const k of Object.keys(d.channels)) ch[k] = { ...d.channels[k], ...((s.channels || {})[k] || {}) };
   for (const k of ['bank_atm', 'atm_switch']) if (!ch[k].secret) ch[k].secret = crypto.randomBytes(18).toString('hex');
-  return { ...d, ...s, locks: { ...d.locks, ...(s.locks || {}) }, channels: ch, withdrawal: { ...d.withdrawal, ...(s.withdrawal || {}) }, deposits: { ...d.deposits, ...(s.deposits || {}) }, terminals: s.terminals || [] };
+  return { ...d, ...s, locks: { ...d.locks, ...(s.locks || {}) }, channels: ch, withdrawal: { ...d.withdrawal, ...(s.withdrawal || {}) }, deposits: { ...d.deposits, ...(s.deposits || {}) }, terminals: s.terminals || [], emergency: { ...d.emergency, ...(s.emergency || {}) } };
 }
 const num = (v, label, lo, hi) => { const n = Number(v); if (!(n >= lo && n <= hi)) throw err(422, `${label} must be between ${lo} and ${hi}.`); return round2(n); };
 async function setConfig(p = {}) {
@@ -55,6 +56,11 @@ async function setConfig(p = {}) {
   if (p.locks) for (const k of Object.keys(c.locks)) if (p.locks[k] !== undefined) c.locks[k] = !!p.locks[k];
   if (p.channels) for (const k of Object.keys(CHANNELS)) { const x = p.channels[k]; if (!x) continue; if (x.enabled !== undefined) c.channels[k].enabled = !!x.enabled; if (x.name !== undefined) c.channels[k].name = String(x.name).trim().slice(0, 60) || c.channels[k].name; }
   if (p.withdrawal) { const w = p.withdrawal; if (w.codeTtlHours !== undefined) c.withdrawal.codeTtlHours = num(w.codeTtlHours, 'Code life (hours)', 1, 72); for (const k of ['maxPerWithdrawal', 'offlineMaxPerWithdrawal', 'dailyMax']) if (w[k] !== undefined) c.withdrawal[k] = num(w[k], k, 1, 1000000); }
+  if (p.emergency) {
+    const e = p.emergency; if (e.perSaverCap !== undefined) c.emergency.perSaverCap = num(e.perSaverCap, 'Emergency cash per saver', 1, 1000000);
+    if (e.reason !== undefined) c.emergency.reason = String(e.reason).slice(0, 200);
+    if (e.active !== undefined && !!e.active !== c.emergency.active) { c.emergency.active = !!e.active; c.emergency.since = c.emergency.active ? now() : null; }
+  }
   if (p.deposits) for (const k of Object.keys(c.deposits)) if (p.deposits[k] !== undefined) c.deposits[k] = !!p.deposits[k];
   if (p.terminals !== undefined) {
     if (!Array.isArray(p.terminals) || p.terminals.length > 500) throw err(422, 'terminals must be a list of at most 500');
@@ -70,7 +76,7 @@ async function adminConfig(baseUrl) {
   return { config: adminView(c), hookUrls: Object.fromEntries(['bank_atm', 'atm_switch'].map((k) => [k, { redeem: `${root}/secure-cash-hooks/${k}/${c.channels[k].secret}/redeem`, deposit: `${root}/secure-cash-hooks/${k}/${c.channels[k].secret}/deposit`, checkTransfer: `${root}/secure-cash-hooks/${k}/${c.channels[k].secret}/check-transfer` }])) };
 }
 async function checkSecret(channel, given) { const c = await getConfig(); const s = c.channels[channel] && c.channels[channel].secret; if (!s) return false; const a = Buffer.from(String(given || '')); const b = Buffer.from(s); return a.length === b.length && crypto.timingSafeEqual(a, b); }
-async function publicStatus() { const c = await getConfig(); return { enabled: c.enabled, offlineMode: c.offlineMode, channels: Object.entries(c.channels).filter(([, v]) => v.enabled).map(([k, v]) => ({ key: k, label: CHANNELS[k], name: v.name })), deposits: c.deposits.enabled, maxPerWithdrawal: c.offlineMode ? c.withdrawal.offlineMaxPerWithdrawal : c.withdrawal.maxPerWithdrawal, codeTtlHours: c.withdrawal.codeTtlHours }; }
+async function publicStatus() { const c = await getConfig(); return { enabled: c.enabled, offlineMode: c.offlineMode, channels: Object.entries(c.channels).filter(([, v]) => v.enabled).map(([k, v]) => ({ key: k, label: CHANNELS[k], name: v.name })), deposits: c.deposits.enabled, maxPerWithdrawal: c.offlineMode ? c.withdrawal.offlineMaxPerWithdrawal : c.withdrawal.maxPerWithdrawal, codeTtlHours: c.withdrawal.codeTtlHours, emergency: { active: c.emergency.active, since: c.emergency.since, perSaverCap: c.emergency.perSaverCap } }; }
 
 // ------------------------------------------------------------------ balances
 const open = (w) => w.status === 'issued' && Date.now() <= Date.parse(w.expiresAt);
@@ -99,6 +105,7 @@ const newCode = async () => { for (let i = 0; i < 30; i++) { const c = String(cr
 /** The saver asks for cash at her hospital. Needs a code texted to her phone; returns the withdrawal, the code goes by text only. */
 async function requestWithdrawal(token, { amount, code } = {}) {
   const c = await getConfig(); if (!c.enabled) throw err(404, 'Hospital withdrawals are not open yet.');
+  if (c.emergency.active) throw err(409, 'Emergency mode: online withdrawals are paused. Go to your own hospital and withdraw with your PIN.');
   const channels = Object.keys(CHANNELS).filter((k) => c.channels[k].enabled); if (!channels.length) throw err(409, 'No withdrawal point is switched on yet.');
   const record = await savings.byTokenOrThrow(token); if (record.status === 'closed') throw err(409, 'This plan is closed.');
   if (!(record.secure && record.secure.pinHash)) throw err(409, 'Set your withdrawal PIN first.');
@@ -175,4 +182,49 @@ async function checkTransfer({ planNo, phone, from = {}, to = {} } = {}) {
 async function adminList() { return (await allOf(WD)).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, 300).map((w) => ({ ...wView(w), planNo: w.planNo, terminalId: w.terminalId || null, attempts: w.attempts })); }
 async function facilityList(tenantId) { return (await allOf(WD)).filter((w) => w.tenantId === tenantId).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, 100).map(wView); }
 
-module.exports = { sendPlanCode, CHANNELS, getConfig, setConfig, adminConfig, rotateSecret, checkSecret, publicStatus, savingsView, setPin, requestWithdrawal, cancelWithdrawal, redeem, deposit, checkTransfer, balanceOf, adminList, facilityList };
+/* ------------------------------------------------------------------ edge computing (state of emergency)
+ * When online systems are about to go down, each hospital's ATMs and cash office download a signed EDGE LIST: its own
+ * savers only, each with an emergency allowance (what is available, up to a cap) and her PIN check. With the network
+ * down, a saver can withdraw or deposit at HER hospital against that list, by PIN, and nowhere else: no other ATM
+ * holds her allowance, so the same money cannot be taken twice in two places while nothing is reconciled.
+ * When systems are back, each device pushes its offline transactions (edge sync); they are applied once, and any
+ * withdrawal beyond the allowance is flagged for review. */
+async function edgeSnapshot(tenantId, { device } = {}) {
+  const c = await getConfig(); if (!c.enabled) throw err(404, 'Hospital withdrawals are not open.');
+  const tenant = await store.tenants.get(tenantId); if (!tenant) throw err(404, 'hospital_not_found');
+  const plans = (await store.savingsPlans.all(5000)).filter((r) => r.tenantId === tenantId && r.status !== 'closed' && r.secure && r.secure.pinHash);
+  const entries = []; for (const r of plans) { const b = await balanceOf(r); entries.push({ planNo: r.planNo, firstName: (r.patient.name || '').split(' ')[0], pinCheck: r.secure.pinHash, allowance: round2(Math.min(b.available, c.emergency.perSaverCap)) }); }
+  const snap = { snapshotId: rid('edge'), hospital: { id: tenant.id, name: tenant.name }, device: device || null, issuedAt: now(), emergency: c.emergency.active, perSaverCap: c.emergency.perSaverCap, pinCheck: 'sha256(planNo|PIN)', entries };
+  const key = c.channels.bank_atm.secret + c.channels.atm_switch.secret; snap.signature = crypto.createHmac('sha256', key).update(JSON.stringify({ ...snap, signature: undefined })).digest('hex');
+  await store.settings.set(EDGE + snap.snapshotId, { snapshotId: snap.snapshotId, tenantId, device: snap.device, issuedAt: snap.issuedAt, allowances: Object.fromEntries(entries.map((e) => [e.planNo, e.allowance])), synced: 0, flags: 0 });
+  return snap;
+}
+/** A device back online sends what it did offline: [{ localRef, type: 'withdrawal'|'deposit', planNo, amount, at }]. Applied once each. */
+async function edgeSync(tenantId, { snapshotId, transactions = [], device } = {}) {
+  const snap = await store.settings.get(EDGE + String(snapshotId || '')); if (!snap || snap.tenantId !== tenantId) throw err(404, 'Unknown edge list for this hospital.');
+  if (!Array.isArray(transactions) || transactions.length > 5000) throw err(422, 'transactions must be a list of at most 5000');
+  const out = { applied: 0, duplicates: 0, rejected: [], flagged: [] }; const spent = {};
+  for (const t of transactions) {
+    const ref = String(t.localRef || '').slice(0, 80); if (!ref) { out.rejected.push({ localRef: null, reason: 'missing localRef' }); continue; }
+    if (await store.settings.get(ETX + snapshotId + ':' + ref)) { out.duplicates++; continue; }
+    const record = await store.savingsPlans.byPlanNo(String(t.planNo || '')); const amt = round2(t.amount);
+    if (!record || record.tenantId !== tenantId) { out.rejected.push({ localRef: ref, reason: 'plan not at this hospital' }); continue; }
+    if (!(amt > 0)) { out.rejected.push({ localRef: ref, reason: 'bad amount' }); continue; }
+    if (t.type === 'withdrawal') {
+      const w = { id: rid('wd'), ref: `WD-E${crypto.randomInt(100000, 1000000)}`, planNo: record.planNo, tenantId, facility: record.facility, amount: amt, currency: 'GHS', codeHash: null, channels: ['edge'], status: 'paid', attempts: 0, expiresAt: now(), createdAt: t.at || now(), paidAt: t.at || now(), paidVia: 'edge', terminalId: device || snap.device || null, history: [{ at: now(), type: 'edge_synced', snapshotId }] };
+      spent[record.planNo] = round2((spent[record.planNo] || 0) + amt);
+      if (spent[record.planNo] > (snap.allowances[record.planNo] || 0) + 0.005) { w.flag = 'over_allowance'; out.flagged.push({ localRef: ref, planNo: record.planNo, spent: spent[record.planNo], allowance: snap.allowances[record.planNo] || 0 }); }
+      await store.settings.set(WD + w.id, w); record.events.push({ at: now(), type: 'edge_withdrawal', amount: amt, ref: w.ref }); await store.savingsPlans.update(record);
+    } else if (t.type === 'deposit') {
+      await savings.contribute(record, { amount: amt, via: 'edge_cash', reference: `edge-${snapshotId}-${ref}`, by: device || 'edge' });
+    } else { out.rejected.push({ localRef: ref, reason: 'type must be withdrawal or deposit' }); continue; }
+    await store.settings.set(ETX + snapshotId + ':' + ref, { at: now() }); out.applied++;
+  }
+  snap.synced += out.applied; snap.flags += out.flagged.length; snap.lastSyncAt = now(); await store.settings.set(EDGE + snapshotId, snap);
+  return out;
+}
+async function edgeSnapshotForTerminal(channel, terminalId, device) { const c = await getConfig(); const t = c.terminals.find((x) => x.id === String(terminalId || '') && x.channel === channel); if (!t) throw err(403, 'This terminal is not registered with HNN.'); return edgeSnapshot(t.tenantId, { device: device || t.id }); }
+async function edgeSyncForTerminal(channel, terminalId, body) { const c = await getConfig(); const t = c.terminals.find((x) => x.id === String(terminalId || '') && x.channel === channel); if (!t) throw err(403, 'This terminal is not registered with HNN.'); return edgeSync(t.tenantId, { ...body, device: t.id }); }
+async function edgeLog() { return (await allOf(EDGE)).sort((a, b) => (a.issuedAt < b.issuedAt ? 1 : -1)).slice(0, 200).map((x) => ({ snapshotId: x.snapshotId, tenantId: x.tenantId, device: x.device, issuedAt: x.issuedAt, savers: Object.keys(x.allowances).length, synced: x.synced, flags: x.flags, lastSyncAt: x.lastSyncAt || null })); }
+
+module.exports = { edgeSnapshot, edgeSync, edgeSnapshotForTerminal, edgeSyncForTerminal, edgeLog, sendPlanCode, CHANNELS, getConfig, setConfig, adminConfig, rotateSecret, checkSecret, publicStatus, savingsView, setPin, requestWithdrawal, cancelWithdrawal, redeem, deposit, checkTransfer, balanceOf, adminList, facilityList };

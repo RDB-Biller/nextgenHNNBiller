@@ -10,6 +10,7 @@ const savings = require('../src/services/savingsPlans');
 const sf = require('../src/services/secureFunds');
 let a = 0;
 const ok = (cond, label) => { a++; if (!cond) { console.error(`FAIL #${a}: ${label}`); process.exitCode = 1; } else console.log(`ok  : ${label}`); };
+const round = (n) => Math.round(n * 100) / 100;
 const rej = (p) => p.then(() => null, (e) => e);
 const sms = []; messaging._setRequestImplForTests(async (url, opts) => { const f = new URLSearchParams(opts.body); sms.push({ to: f.get('to'), message: f.get('message') }); return { status: 201, body: JSON.stringify({ SMSMessageData: { Recipients: [{ number: f.get('to'), status: 'Success', messageId: 'x' }] } }) }; });
 const last = (to) => [...sms].reverse().find((s) => s.to === to);
@@ -62,5 +63,18 @@ const otp = async (phone) => { await savings.startVerification(phone); return /(
   ok(!(await sf.checkTransfer({ phone: PH, from: { kind: 'wallet' }, to: { kind: 'merchant', id: 'betting' } })).allowed, 'any other merchant is refused');
   ok((await sf.checkTransfer({ phone: '+233200000001', from: { kind: 'wallet' }, to: { kind: 'merchant' } })).tagged === false, 'money not tagged for health is not affected');
   await sf.setConfig({ offlineMode: true }); ok((await sf.publicStatus()).maxPerWithdrawal === 3000 && (await sf.publicStatus()).offlineMode, 'offline mode raises the cash limit and tells the apps');
+  // edge computing: state of emergency
+  await sf.setConfig({ offlineMode: false, emergency: { active: true, perSaverCap: 500 } });
+  e = await rej(sf.requestWithdrawal(T, { amount: 10, code: await otp(PH) })); ok(e && e.status === 409 && /Emergency/.test(e.message), 'online withdrawals pause in a state of emergency');
+  const snap = await sf.edgeSnapshot('hA', { device: 'ATM1' }); const me = snap.entries.find((x) => x.planNo === rec.planNo);
+  ok(me && me.allowance === 500 && me.pinCheck && !JSON.stringify(snap).includes('4071') && snap.signature, 'the hospital gets a signed edge list of its own savers with a capped allowance');
+  ok(!(await sf.edgeSnapshot('hB')).entries.some((x) => x.planNo === rec.planNo), 'no other hospital holds her allowance');
+  const crypto = require('crypto'); ok(me.pinCheck === crypto.createHash('sha256').update(`${rec.planNo}|4071`).digest('hex'), 'the device can check her PIN offline');
+  const before = (await sf.savingsView(T)).balance;
+  const sync = await sf.edgeSync('hA', { snapshotId: snap.snapshotId, transactions: [{ localRef: 'L1', type: 'withdrawal', planNo: rec.planNo, amount: 300 }, { localRef: 'L2', type: 'withdrawal', planNo: rec.planNo, amount: 300 }, { localRef: 'L3', type: 'deposit', planNo: rec.planNo, amount: 50 }] });
+  ok(sync.applied === 3 && sync.flagged.length === 1, 'offline transactions are applied on sync and an over-allowance withdrawal is flagged');
+  ok((await sf.edgeSync('hA', { snapshotId: snap.snapshotId, transactions: [{ localRef: 'L1', type: 'withdrawal', planNo: rec.planNo, amount: 300 }] })).duplicates === 1, 'a transaction is applied only once');
+  e = await rej(sf.edgeSync('hB', { snapshotId: snap.snapshotId, transactions: [] })); ok(e && e.status === 404, 'another hospital cannot sync this list');
+  const after = (await sf.savingsView(T)).balance; ok(after.withdrawn === round(before.withdrawn + 600) && after.saved === round(before.saved + 50), 'the balance reflects what happened offline');
   console.log(`\n${a} checks`); process.exit(process.exitCode || 0);
 })().catch((x) => { console.error(x); process.exit(1); });

@@ -28,17 +28,21 @@ saver.post('/:token/secure/withdrawals/:ref/cancel', limiter(10, 60000), wrap(as
 
 // Bank ATMs and ATM switches: the secret in the path is the credential.
 const hooks = express.Router();
-hooks.use(express.json({ limit: '20kb' })); hooks.use(limiter(240, 60000));
+hooks.use(express.json({ limit: '2mb' })); hooks.use(limiter(240, 60000));
 hooks.use('/:channel/:secret', async (req, res, next) => { try { if (!(await sf.checkSecret(req.params.channel, req.params.secret))) return res.status(404).json({ error: 'not_found' }); return next(); } catch (e) { return next(e); } });
 hooks.post('/:channel/:secret/redeem', wrap(async (req, res) => res.json(await sf.redeem({ channel: req.params.channel, terminalId: (req.body || {}).terminalId, code: (req.body || {}).code, pin: (req.body || {}).pin, by: (req.body || {}).terminalId }))));
 hooks.post('/:channel/:secret/deposit', wrap(async (req, res) => res.json(await sf.deposit({ channel: req.params.channel, ...(req.body || {}) }))));
+hooks.post('/:channel/:secret/edge-snapshot', wrap(async (req, res) => res.json(await sf.edgeSnapshotForTerminal(req.params.channel, (req.body || {}).terminalId))));
+hooks.post('/:channel/:secret/edge-sync', wrap(async (req, res) => res.json(await sf.edgeSyncForTerminal(req.params.channel, (req.body || {}).terminalId, req.body || {}))));
 hooks.post('/:channel/:secret/check-transfer', wrap(async (req, res) => res.json(await sf.checkTransfer(req.body || {}))));
 
 // The hospital cashier (mounted under /api/v1 after tenant auth).
 const cashier = express.Router();
-cashier.use(express.json({ limit: '20kb' }));
+cashier.use(express.json({ limit: '2mb' }));
 cashier.get('/', wrap(async (req, res) => res.json({ status: await sf.publicStatus(), withdrawals: await sf.facilityList(req.tenant.id) })));
 cashier.post('/redeem', limiter(30, 60000), wrap(async (req, res) => res.json(await sf.redeem({ channel: 'hospital_cashier', tenantId: req.tenant.id, code: (req.body || {}).code, pin: (req.body || {}).pin, by: (req.body || {}).cashier || 'cashier' }))));
+cashier.get('/edge-snapshot', limiter(10, 60000), wrap(async (req, res) => res.json(await sf.edgeSnapshot(req.tenant.id, { device: 'cashier' }))));
+cashier.post('/edge-sync', limiter(10, 60000), wrap(async (req, res) => res.json(await sf.edgeSync(req.tenant.id, { ...(req.body || {}), device: 'cashier' }))));
 cashier.post('/deposits', limiter(30, 60000), wrap(async (req, res) => res.json(await sf.deposit({ channel: 'hospital_cashier', tenantId: req.tenant.id, ...(req.body || {}) }))));
 
 // Master Control (behind authPlatform).
@@ -48,6 +52,7 @@ admin.get('/', wrap(async (req, res) => res.json(await sf.adminConfig(`${req.pro
 admin.put('/', wrap(async (req, res) => res.json({ config: await sf.setConfig(req.body || {}) })));
 admin.post('/rotate/:channel', wrap(async (req, res) => { await sf.rotateSecret(req.params.channel); res.json(await sf.adminConfig(`${req.protocol}://${req.get('host')}`)); }));
 admin.get('/withdrawals', wrap(async (_q, res) => res.json({ withdrawals: await sf.adminList() })));
+admin.get('/edge', wrap(async (_q, res) => res.json({ edge: await sf.edgeLog() })));
 admin.post('/check-transfer', wrap(async (req, res) => res.json(await sf.checkTransfer(req.body || {}))));
 
 module.exports = { saver, hooks, cashier, admin };

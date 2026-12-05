@@ -13,6 +13,11 @@
   p.innerHTML = `<div class="card" style="margin-bottom:14px;border-top:4px solid #b3261e"><h2>Security by Design: predetermined destination of funds</h2>
     <p class="muted" style="font-size:13px;margin-top:0">Health savings may only go to the hospital and pharmacy network. Cash is reached at the hospital with a one-time code and the saver's PIN. HNN never holds the money.</p>
     ${chk('sf_on', '<b>Hospital withdrawals on</b>')}${chk('sf_off', '<b>Offline mode</b>: digital payments are down; apps tell savers to withdraw cash at their hospital, and the offline cash limit applies')}</div>
+  <div class="card" style="margin-bottom:14px;border-left:4px solid #b3261e"><h2>State of emergency (edge computing)</h2>
+    <p class="muted" style="font-size:13px;margin-top:0">Before systems go down, each hospital's ATMs and cash office download a signed list of their own savers, each with an emergency allowance. While offline, a saver withdraws or deposits at her own hospital only, by PIN. No other ATM holds her allowance, so nobody can over-withdraw across sites while nothing is reconciled. When systems return, devices sync their transactions; anything over the allowance is flagged.</p>
+    ${chk('sf_em', '<b>State of emergency</b>: pause online withdrawals; only hospital edge devices pay out')}
+    <div class="row"><div class="field"><label>Emergency cash per saver (GHS)</label><input id="sf_cap"/></div><div class="field"><label>Reason (shown in the log)</label><input id="sf_why"/></div></div>
+    <div id="sf_edge" class="muted" style="font-size:13px"></div></div>
   <div class="card" style="margin-bottom:14px"><h2>Locked channels</h2>
     ${chk('sf_hn', 'Health savings can only go to hospitals and pharmacies on the HNN network')}${chk('sf_wb', 'Wallet to bank only on the saver\'s own locked path')}${chk('sf_bw', 'Bank to wallet only on the saver\'s own locked path')}
     <p class="muted" style="font-size:13px">Banks and mobile money operators ask HNN before moving tagged money (check-transfer, addresses below). Try a transfer:</p>
@@ -31,9 +36,11 @@
     q('sf_on').checked = C.enabled; q('sf_off').checked = C.offlineMode; q('sf_hn').checked = C.locks.healthNetworkOnly; q('sf_wb').checked = C.locks.walletToBank; q('sf_bw').checked = C.locks.bankToWallet;
     q('sf_ch').innerHTML = Object.entries(C.channels).map(([k, v]) => `<div style="margin:6px 0"><label style="font-size:13px"><input type="checkbox" style="width:auto" id="sf_c_${k}" ${v.enabled ? 'checked' : ''}/> <b>${esc(v.label)}</b></label> <input id="sf_n_${k}" value="${esc(v.name)}" style="width:220px;display:inline-block" aria-label="Name"/>${v.secret ? ` <button onclick="sfRotate('${k}')">New secret</button>` : ''}</div>`).join('');
     q('sf_ttl').value = C.withdrawal.codeTtlHours; q('sf_max').value = C.withdrawal.maxPerWithdrawal; q('sf_omax').value = C.withdrawal.offlineMaxPerWithdrawal; q('sf_day').value = C.withdrawal.dailyMax;
+    q('sf_em').checked = C.emergency.active; q('sf_cap').value = C.emergency.perSaverCap; q('sf_why').value = C.emergency.reason || '';
+    const E = (await call('GET', '/edge')).edge; q('sf_edge').innerHTML = E.length ? `<table><tr><th>Edge list</th><th>Hospital</th><th>Device</th><th>Savers</th><th>Synced</th><th>Flags</th></tr>${E.map((x) => `<tr><td>${esc(x.issuedAt.slice(0, 16).replace('T', ' '))}</td><td>${esc(x.tenantId)}</td><td>${esc(x.device || '')}</td><td>${x.savers}</td><td>${x.synced}</td><td>${x.flags ? '<b style="color:#b3261e">' + x.flags + '</b>' : 0}</td></tr>`).join('')}</table>` : 'No edge lists issued yet.';
     q('sf_dep').checked = C.deposits.enabled; q('sf_depc').checked = C.deposits.cashier; q('sf_depa').checked = C.deposits.atm;
     q('sf_terms').value = C.terminals.map((t) => [t.id, t.channel, t.tenantId, t.label].join(', ')).join('\n');
-    q('sf_hooks').innerHTML = Object.entries(o.hookUrls).map(([k, u]) => `<div style="margin:4px 0"><b>${esc(C.channels[k].label)}</b>: <code>${esc(u.redeem)}</code><br>deposit <code>${esc(u.deposit)}</code><br>check-transfer <code>${esc(u.checkTransfer)}</code></div>`).join('');
+    q('sf_hooks').innerHTML = Object.entries(o.hookUrls).map(([k, u]) => `<div style="margin:4px 0"><b>${esc(C.channels[k].label)}</b>: <code>${esc(u.redeem)}</code><br>edge list <code>${esc(u.redeem.replace(/redeem$/, 'edge-snapshot'))}</code>, edge sync <code>${esc(u.redeem.replace(/redeem$/, 'edge-sync'))}</code><br>deposit <code>${esc(u.deposit)}</code><br>check-transfer <code>${esc(u.checkTransfer)}</code></div>`).join('');
     const W = (await call('GET', '/withdrawals')).withdrawals;
     q('sf_list').innerHTML = W.length ? `<table><tr><th>Ref</th><th>Plan</th><th>Hospital</th><th>Amount</th><th>Status</th><th>Paid via</th><th>When</th></tr>${W.map((w) => `<tr><td>${esc(w.ref)}</td><td>${esc(w.planNo)}</td><td>${esc(w.facility)}</td><td>${w.amount.toFixed(2)}</td><td>${esc(w.status)}${w.attempts ? ` (${w.attempts} wrong PIN)` : ''}</td><td>${esc(w.paidVia || '')}${w.terminalId ? ' ' + esc(w.terminalId) : ''}</td><td>${esc((w.paidAt || w.createdAt).slice(0, 16).replace('T', ' '))}</td></tr>`).join('')}</table>` : '<span class="muted">No withdrawals yet.</span>';
   });
@@ -43,8 +50,9 @@
     const terminals = q('sf_terms').value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const [id, channel, tenantId, ...rest] = l.split(',').map((x) => x.trim()); return { id, channel, tenantId, label: rest.join(', ') }; });
     const channels = {}; for (const k of Object.keys(C.channels)) channels[k] = { enabled: q('sf_c_' + k).checked, name: q('sf_n_' + k).value };
     await call('PUT', '', { enabled: q('sf_on').checked, offlineMode: q('sf_off').checked, locks: { healthNetworkOnly: q('sf_hn').checked, walletToBank: q('sf_wb').checked, bankToWallet: q('sf_bw').checked }, channels,
-      withdrawal: { codeTtlHours: q('sf_ttl').value, maxPerWithdrawal: q('sf_max').value, offlineMaxPerWithdrawal: q('sf_omax').value, dailyMax: q('sf_day').value }, deposits: { enabled: q('sf_dep').checked, cashier: q('sf_depc').checked, atm: q('sf_depa').checked }, terminals });
+      withdrawal: { codeTtlHours: q('sf_ttl').value, maxPerWithdrawal: q('sf_max').value, offlineMaxPerWithdrawal: q('sf_omax').value, dailyMax: q('sf_day').value }, deposits: { enabled: q('sf_dep').checked, cashier: q('sf_depc').checked, atm: q('sf_depa').checked }, terminals, emergency: { active: q('sf_em').checked, perSaverCap: q('sf_cap').value, reason: q('sf_why').value } });
     toast('Saved'); load();
   });
+  q('sf_em').onchange = guard(async () => { if (q('sf_em').checked && !confirm('Declare a state of emergency? Online withdrawals pause and only hospital edge devices pay out.')) { q('sf_em').checked = false; return; } await call('PUT', '', { emergency: { active: q('sf_em').checked } }); toast(q('sf_em').checked ? 'State of emergency declared' : 'Emergency ended'); });
   [q('sf_on'), q('sf_off')].forEach((x) => { x.onchange = guard(async () => { await call('PUT', '', { enabled: q('sf_on').checked, offlineMode: q('sf_off').checked }); toast(q('sf_off').checked ? 'Offline mode on' : 'Saved'); }); });
 })();
